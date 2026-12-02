@@ -1,8 +1,8 @@
 import { copyText } from '@/lib/clipboard';
+import { ExportReasons } from './export-reasons';
 import { formatDateTime } from '@/lib/date-time';
 import {
 ArrowLeft,
-Ban,
 Boxes,
 CircleAlert,
 CloudDownload,
@@ -15,15 +15,15 @@ PackageCheck,
 PackagePlus,
 Plus,
 RefreshCw,
-RotateCcw,
 ShieldAlert,
 ShieldCheck,
 Upload,
 } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { toast } from 'sonner';
-import useSWR from 'swr';
+import { v4 as uuidv4 } from 'uuid';
+import useSWR, { useSWRConfig } from 'swr';
 import { RequestLoading, RequestTableState } from '@/components/shared/request-feedback';
 import useSWRInfinite from 'swr/infinite';
 
@@ -42,17 +42,15 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { OpenPlatformApiError, openPlatformDelete, openPlatformGetFetcher, openPlatformPost } from '../../../../../../context/open-platform-context/project-resources';
 
 import { BreadcrumbTrail } from '@/layouts/full/shared/breadcrumb/BreadcrumbComp';
 import { cn } from '@/lib/utils';
 import type {
-CredentialDistributionView as DistributionView,
+CredentialDistributionView,
 CredentialExportTaskView,
-CredentialManufacturingBatchView,
-CredentialManufacturingItemView,
+CredentialOrderView,
 CredentialPreRegistrationView,
 CredentialRotationTaskView as RotationView,
 CredentialSecretDeliveryView,
@@ -63,18 +61,12 @@ ProductDetailView,
 
 type CredentialRotationTaskView = Omit<RotationView, 'switchDeadline'> & { claimDeadline: number };
 
-type CredentialDistributionView = Omit<DistributionView, 'requestReference'> & { distributionRequestId: string };
 
 const PRODUCT_TAB_CLASS = 'h-8 gap-1.5';
 
 
 
 
-
-function formatDateTimeInput(value: number) {
-  const date = new Date(value);
-  return new Date(value - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
 
 function formatNumber(value: number) {
   return new Intl.NumberFormat('zh-CN').format(value);
@@ -96,14 +88,6 @@ const credentialStatusLabel: Record<string, string> = {
 const accessStateLabel: Record<string, string> = {
   ENABLED: '可访问',
   FROZEN: '已冻结',
-};
-
-const batchStatusLabel: Record<string, string> = {
-  ISSUING: '签发中',
-  AVAILABLE: '已生成',
-  PARTIALLY_AVAILABLE: '部分可用',
-  FULLY_ALLOCATED: '已全部划拨',
-  EXPIRED: '已过期',
 };
 
 const exportStatusLabel: Record<string, string> = {
@@ -134,20 +118,6 @@ const rotationStatusLabel: Record<string, string> = {
   FAILED: '已失败',
 };
 
-const distributionStatusLabel: Record<string, string> = {
-  CREATING: '创建中',
-  FROZEN: '可导出',
-  CANCELLED: '已取消',
-  EXPIRED: '已过期',
-};
-
-const manufacturingItemStatusLabel: Record<string, string> = {
-  AVAILABLE: '可绑定',
-  BOUND: '已绑定',
-  EXPIRED: '已过期',
-  VOID: '已作废',
-};
-
 function statusBadge(status: string, tone: 'default' | 'success' | 'warning' | 'danger' = 'default') {
   return (
     <Badge
@@ -163,18 +133,12 @@ function statusBadge(status: string, tone: 'default' | 'success' | 'warning' | '
   );
 }
 
-function getBatchTone(status: string) {
-  if (status === 'AVAILABLE') return 'success' as const;
-  if (status === 'PARTIALLY_AVAILABLE' || status === 'ISSUING') return 'warning' as const;
-  return 'default' as const;
+function orderDistributionsKey(batchId: string) {
+  return `/api/v1/credential-distributions/${encodeURIComponent(batchId)}/distributions`;
 }
 
-function isBatchFullyAllocated(batch: CredentialManufacturingBatchView) {
-  return batch.targetQuantity > 0 && batch.availableCount === 0 && batch.allocatedQuantity >= batch.targetQuantity;
-}
-
-function getBatchDisplayStatus(batch: CredentialManufacturingBatchView) {
-  return isBatchFullyAllocated(batch) ? 'FULLY_ALLOCATED' : batch.status;
+function canClaimOrder(order: CredentialOrderView) {
+  return order.availableCount > 0 && (order.expiresAt == null || order.expiresAt > Date.now());
 }
 
 function getCredentialTone(status: string) {
@@ -198,20 +162,6 @@ function getPreRegistrationTone(status: string) {
 function getRotationTone(status: string) {
   if (status === 'COMPLETED') return 'success' as const;
   if (['FAILED', 'CANCELLED'].includes(status)) return 'danger' as const;
-  return 'warning' as const;
-}
-
-function getDistributionTone(status: string) {
-  if (status === 'FROZEN') return 'success' as const;
-  if (status === 'CREATING') return 'warning' as const;
-  if (['CANCELLED', 'EXPIRED'].includes(status)) return 'danger' as const;
-  return 'default' as const;
-}
-
-function getManufacturingItemTone(status: string) {
-  if (status === 'AVAILABLE') return 'success' as const;
-  if (status === 'BOUND') return 'default' as const;
-  if (status === 'VOID') return 'danger' as const;
   return 'warning' as const;
 }
 
@@ -328,7 +278,7 @@ function IssueCredentialDialog({
           <DialogDescription>
             {kind === 'PRODUCT_SECRET'
               ? 'Product Secret 用于产品级的一型一密流程。明文只会在本次成功响应中交付一次。'
-              : '手动签发适合工程样机或单台设备；批量量产请优先使用“制造批次 → 划拨 → 导出”。'}
+              : '手动签发适合单台设备。批量交付请先创建凭证订单，再分次领取并导出。'}
           </DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={(event) => void submit(event)}>
@@ -367,7 +317,7 @@ function CredentialActionDialog({
   onOpenChange,
   onCompleted,
 }: {
-  target: { credential: CredentialSummaryView; action: CredentialAction } | null;
+  target: CredentialActionTarget | null;
   onOpenChange: (open: boolean) => void;
   onCompleted: () => Promise<unknown>;
 }) {
@@ -387,7 +337,7 @@ function CredentialActionDialog({
       });
       toast.success(`凭证已${actionLabel}。`);
       onOpenChange(false);
-      await onCompleted();
+      await onCompleted().catch(() => toast.error('凭证状态已更新，列表刷新失败。'));
     } catch (error) {
       toast.error(error instanceof OpenPlatformApiError ? error.message : `凭证${actionLabel}失败，请刷新后重试。`);
     } finally {
@@ -420,98 +370,20 @@ function CredentialActionDialog({
   );
 }
 
-function CreateRotationDialog({
-  credential,
-  onOpenChange,
-  onCreated,
-}: {
-  credential: CredentialSummaryView | null;
-  onOpenChange: (open: boolean) => void;
-  onCreated: () => Promise<unknown>;
-}) {
-  const [deadline, setDeadline] = useState(() => formatDateTimeInput(Date.now() + 7 * 24 * 60 * 60 * 1000));
-  const [forceRevokeAt, setForceRevokeAt] = useState(() => formatDateTimeInput(Date.now() + 8 * 24 * 60 * 60 * 1000));
-  const [gracePeriod, setGracePeriod] = useState('86400');
-  const [enforcementMode, setEnforcementMode] = useState<'NORMAL' | 'SECURITY_ENFORCED'>('NORMAL');
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!credential) return;
-    const claimDeadline = new Date(deadline).getTime();
-    const gracePeriodSeconds = Number(gracePeriod);
-    if (!Number.isFinite(claimDeadline) || claimDeadline <= Date.now()) {
-      toast.error('领取截止时间必须晚于当前时间。');
-      return;
-    }
-    if (!Number.isInteger(gracePeriodSeconds) || gracePeriodSeconds < 0) {
-      toast.error('宽限期需要填写不小于 0 的整数秒数。');
-      return;
-    }
-    if (enforcementMode === 'SECURITY_ENFORCED' && (!Number.isFinite(new Date(forceRevokeAt).getTime()) || new Date(forceRevokeAt).getTime() <= claimDeadline)) { toast.error('强制吊销时间必须晚于领取截止时间。'); return; }
-    setBusy(true);
-    try {
-      await openPlatformPost('/api/v1/rotation-tasks', {
-        credentialId: credential.credentialId,
-        claimDeadline,
-        forceRevokeAt: enforcementMode === 'SECURITY_ENFORCED' ? new Date(forceRevokeAt).getTime() : null,
-        gracePeriodSeconds,
-        enforcementMode,
-        reasonCode: 'MANUAL_ROTATION',
-      });
-      toast.success('轮换任务已创建，设备领取新凭证后才会进入切换阶段。');
-      onOpenChange(false);
-      await onCreated();
-    } catch (error) {
-      toast.error(error instanceof OpenPlatformApiError ? error.message : '轮换任务创建失败，请稍后重试。');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open={credential != null} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>发起 Device Secret 轮换</DialogTitle>
-          <DialogDescription>先签发候选版本，再等待设备领取和切换；旧凭证会在宽限期结束后退役。</DialogDescription>
-        </DialogHeader>
-        {credential ? (
-          <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-            <div className="rounded-xl border bg-muted/20 p-3 text-sm">
-              <div className="flex items-center justify-between gap-3"><span className="text-muted-foreground">设备</span><span className="font-medium">{credential.deviceId || credential.hardwareUuid || '未绑定设备'}</span></div>
-              <div className="mt-2 flex items-center justify-between gap-3"><span className="text-muted-foreground">当前版本</span><span className="font-mono">v{credential.versionNo}</span></div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2"><Label htmlFor="rotation-deadline">领取截止时间</Label><Input id="rotation-deadline" type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></div>
-              <div className="space-y-2"><Label htmlFor="rotation-grace-period">宽限期（秒）</Label><Input id="rotation-grace-period" type="number" min={0} value={gracePeriod} onChange={(event) => setGracePeriod(event.target.value)} /></div>
-            </div>
-            <div className="space-y-2"><Label>执行模式</Label><Select value={enforcementMode} onValueChange={(value) => setEnforcementMode(value as 'NORMAL' | 'SECURITY_ENFORCED')}><SelectTrigger aria-label="轮换执行模式" className="w-full"><SelectValue placeholder="选择执行模式" /></SelectTrigger><SelectContent><SelectItem value="NORMAL">普通轮换（保留宽限期）</SelectItem><SelectItem value="SECURITY_ENFORCED">强制轮换（到期阻断旧凭证）</SelectItem></SelectContent></Select></div>
-            {enforcementMode === 'SECURITY_ENFORCED' ? <div className="space-y-2"><Label htmlFor="rotation-force-revoke">强制吊销时间</Label><Input id="rotation-force-revoke" type="datetime-local" value={forceRevokeAt} onChange={(event) => setForceRevokeAt(event.target.value)} /></div> : null}
-            <DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>取消</Button><Button type="submit" disabled={busy} className="gap-1.5">{busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCcw className="size-4" aria-hidden />}创建轮换任务</Button></DialogFooter>
-          </form>
-        ) : null}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function CreateBatchDialog({
-  open,
+function CreateOrderDialog({
   onOpenChange,
   productId,
   onCreated,
 }: {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   productId: string;
   onCreated: () => Promise<unknown>;
 }) {
   const [quantity, setQuantity] = useState('100');
-  const [grantReference, setGrantReference] = useState('');
+  const [reference, setReference] = useState('');
+  const [requestId] = useState(() => uuidv4());
   const [expiresAt, setExpiresAt] = useState('');
   const [busy, setBusy] = useState(false);
-
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -520,8 +392,9 @@ function CreateBatchDialog({
       toast.error('数量需要填写 1 到 10000 之间的整数。');
       return;
     }
-    if (!grantReference.trim()) {
-      toast.error('请填写批次引用，方便产线和审计追踪。');
+    const deadline = expiresAt ? new Date(expiresAt).getTime() : null;
+    if (deadline != null && (!Number.isFinite(deadline) || deadline <= Date.now())) {
+      toast.error('订单失效时间必须晚于当前时间。');
       return;
     }
     setBusy(true);
@@ -529,51 +402,48 @@ function CreateBatchDialog({
       await openPlatformPost('/api/v1/credential-batches', {
         productId,
         quantity: parsedQuantity,
-        batchRequestId: grantReference.trim(),
-        expiresAt: expiresAt ? new Date(expiresAt).getTime() : null,
+        batchRequestId: reference.trim() || requestId,
+        expiresAt: deadline,
       });
-      toast.success('量产批次已创建，正在准备可划拨凭证。');
-      setGrantReference('');
-      setExpiresAt('');
+      toast.success('凭证订单已创建，可以分次领取。');
       onOpenChange(false);
-      await onCreated();
+      await onCreated().catch(() => toast.error('记录已创建，列表刷新失败。'));
     } catch (error) {
-      toast.error(error instanceof OpenPlatformApiError ? error.message : '批次创建失败，请稍后重试。');
+      toast.error(error instanceof OpenPlatformApiError ? error.message : '订单创建失败，请稍后重试。');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Dialog open onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>创建量产批次</DialogTitle>
-          <DialogDescription>生成指定数量的设备凭证，随后可按产线或订单创建领取单。</DialogDescription>
+          <DialogTitle>创建凭证订单</DialogTitle>
+          <DialogDescription>登记本产品所需的凭证总数。每次领取时，按本次领取数量签发设备凭证。</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={(event) => void submit(event)}>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="credential-batch-quantity">凭证数量</Label>
               <Input id="credential-batch-quantity" type="number" min={1} max={10000} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
-              <p className="text-xs text-muted-foreground">单批最多 10000 个设备凭证。</p>
+              <p className="text-xs text-muted-foreground">每笔订单最多 10,000 份。</p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="credential-batch-expires">失效时间（可选）</Label>
               <Input id="credential-batch-expires" type="datetime-local" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} />
-              <p className="text-xs text-muted-foreground">不填写表示长期有效。</p>
+              <p className="text-xs text-muted-foreground">该时间同时用于订单领取截止和本单凭证失效，留空表示长期有效。</p>
             </div>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="credential-batch-reference">批次引用</Label>
-            <Input required id="credential-batch-reference" value={grantReference} onChange={(event) => setGrantReference(event.target.value)} placeholder="例如：上海一期网关产线" />
-            <p className="text-xs text-muted-foreground">建议使用客户、产线或订单号，后续导出和审计都会显示。</p>
+            <Label htmlFor="credential-batch-reference">订单引用（可选）</Label>
+            <Input id="credential-batch-reference" maxLength={128} value={reference} onChange={(event) => setReference(event.target.value)} placeholder="填写业务单号，或留空自动生成" />
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>取消</Button>
             <Button type="submit" disabled={busy} className="gap-1.5">
               {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}
-              创建批次
+              创建订单
             </Button>
           </DialogFooter>
         </form>
@@ -582,272 +452,37 @@ function CreateBatchDialog({
   );
 }
 
-function ManufacturingBatchDetailDialog({
-  batch,
-  canManage,
-  onOpenChange,
-  onBatchUpdated,
-}: {
-  batch: CredentialManufacturingBatchView | null;
-  canManage: boolean;
+function CreateDistributionDialog({ batch, onOpenChange, onCreated }: {
+  batch: CredentialOrderView;
   onOpenChange: (open: boolean) => void;
-  onBatchUpdated: () => Promise<unknown>;
+  onCreated: (distribution: CredentialDistributionView) => Promise<unknown>;
 }) {
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [itemDetail, setItemDetail] = useState<CredentialManufacturingItemView | null>(null);
-  const [itemDetailLoading, setItemDetailLoading] = useState(false);
-  const [pendingVoid, setPendingVoid] = useState<CredentialManufacturingItemView | null>(null);
-  const [voidReason, setVoidReason] = useState('');
-  const [voidBusy, setVoidBusy] = useState(false);
-  const [itemStatusFilter, setItemStatusFilter] = useState('ALL');
-  const [hardwareUuidPrefix, setHardwareUuidPrefix] = useState('');
-  const [credentialIdFilter, setCredentialIdFilter] = useState('');
-  const itemDetailRef = useRef<HTMLDivElement | null>(null);
-  const itemRequest = useRef(0);
-
-  const batchId = batch?.batchId ?? '';
-  const batchKey = batch ? `/api/v1/credential-batches/${encodeURIComponent(batch.batchId)}` : null;
-  const { data: batchDetail, error: batchError, isLoading: batchLoading, mutate: mutateBatch } = useSWR<CredentialManufacturingBatchView>(batchKey, openPlatformGetFetcher, { refreshInterval: (data) => data?.status === 'ISSUING' ? 5000 : 0 });
-
-  const getItemPageKey = (pageIndex: number, previousPageData: CursorResult<CredentialManufacturingItemView> | null) => {
-    if (!batch) return null;
-    if (pageIndex > 0 && (!previousPageData || !previousPageData.hasMore)) return null;
-    const params = new URLSearchParams({ limit: '100', sortBy: 'createTime', sortDirection: 'DESC' });
-    if (previousPageData?.nextCursor) params.set('cursor', previousPageData.nextCursor);
-    if (itemStatusFilter !== 'ALL') params.set('status', itemStatusFilter);
-    if (hardwareUuidPrefix.trim()) params.set('hardwareUuidPrefix', hardwareUuidPrefix.trim());
-    if (credentialIdFilter.trim()) params.set('credentialId', credentialIdFilter.trim());
-    return `/api/v1/credential-batches/${encodeURIComponent(batch.batchId)}/items?${params.toString()}`;
-  };
-  const {
-    data: itemPages,
-    error: itemsError,
-    isLoading: itemsLoading,
-    isValidating: itemsValidating,
-    size: itemPageCount,
-    setSize: setItemPageCount,
-    mutate: mutateItems,
-  } = useSWRInfinite<CursorResult<CredentialManufacturingItemView>>(getItemPageKey, openPlatformGetFetcher);
-
-  const items = itemPages?.flatMap((page) => page.items) ?? [];
-  const lastItemPage = itemPages?.[itemPages.length - 1];
-  const hasMoreItems = lastItemPage?.hasMore ?? false;
-  const detail = batchDetail ?? batch;
-
-  useEffect(() => {
-    if (batchDetail?.status && batchDetail.status !== 'ISSUING') void mutateItems();
-  }, [batchDetail?.status, mutateItems]);
-
-  useEffect(() => {
-    itemRequest.current += 1;
-    setItemDetailLoading(false);
-    setSelectedItemId(null);
-    setItemDetail(null);
-    setPendingVoid(null);
-    setVoidReason('');
-  }, [batchId]);
-
-  useEffect(() => {
-    if (selectedItemId && (itemDetailLoading || itemDetail)) {
-      itemDetailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, [itemDetail, itemDetailLoading, selectedItemId]);
-
-  const openItemDetail = async (item: CredentialManufacturingItemView) => {
-    const requestId = ++itemRequest.current;
-    setSelectedItemId(item.itemId);
-    setItemDetail(null);
-    setItemDetailLoading(true);
-    try {
-      const result = await openPlatformGetFetcher<CredentialManufacturingItemView>(`/api/v1/credential-batches/${encodeURIComponent(item.batchId)}/items/${encodeURIComponent(item.itemId)}`);
-      if (requestId === itemRequest.current) setItemDetail(result);
-    } catch (error) {
-      if (requestId === itemRequest.current) toast.error(error instanceof OpenPlatformApiError ? error.message : '制造项详情加载失败，请稍后重试。');
-    } finally {
-      if (requestId === itemRequest.current) setItemDetailLoading(false);
-    }
-  };
-
-  const voidItem = async () => {
-    if (!canManage || !pendingVoid) return;
-    setVoidBusy(true);
-    try {
-      const result = await openPlatformPost<CredentialManufacturingItemView>(`/api/v1/credential-batches/${encodeURIComponent(pendingVoid.batchId)}/items/${encodeURIComponent(pendingVoid.itemId)}/void`, {
-        reasonCode: 'MANUAL_VOID',
-        reason: voidReason.trim() || '管理台手动作废',
-        expectedVersion: pendingVoid.version,
-      });
-      toast.success('制造项已作废，关联设备凭证已吊销。');
-      setSelectedItemId(result.itemId);
-      setItemDetail(result);
-      setPendingVoid(null);
-      setVoidReason('');
-      await Promise.all([mutateItems(), mutateBatch(), onBatchUpdated()]);
-    } catch (error) {
-      toast.error(error instanceof OpenPlatformApiError ? error.message : '制造项作废失败，请稍后重试。');
-    } finally {
-      setVoidBusy(false);
-    }
-  };
-
-  const itemDetailPanel = (
-    <div ref={itemDetailRef} aria-live="polite">
-      {itemDetailLoading ? (
-        <div className="flex min-h-24 items-center justify-center rounded-xl border bg-muted/20 text-sm text-muted-foreground">
-          <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
-          正在加载制造项详情…
-        </div>
-      ) : itemDetail ? (
-        <div className="space-y-3 rounded-xl border bg-muted/20 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold">制造项详情</h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">仅展示管理所需的非敏感字段。</p>
-            </div>
-            {statusBadge(manufacturingItemStatusLabel[itemDetail.status] ?? itemDetail.status, getManufacturingItemTone(itemDetail.status))}
-          </div>
-
-          <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div><p className="text-xs text-muted-foreground">制造项 ID</p><code className="mt-1 block break-all font-mono text-xs">{itemDetail.itemId}</code></div>
-            <div><p className="text-xs text-muted-foreground">硬件身份</p><code className="mt-1 block break-all font-mono text-xs">{itemDetail.hardwareUuid}</code></div>
-            <div><p className="text-xs text-muted-foreground">凭证</p><code className="mt-1 block break-all font-mono text-xs">{itemDetail.credentialId} · v{itemDetail.credentialVersion}</code></div>
-            <div><p className="text-xs text-muted-foreground">凭证族</p><code className="mt-1 block break-all font-mono text-xs">{itemDetail.credentialFamilyId}</code></div>
-            <div><p className="text-xs text-muted-foreground">绑定设备</p><p className="mt-1">{itemDetail.boundDeviceId || '尚未绑定'}</p></div>
-            <div><p className="text-xs text-muted-foreground">划拨集合</p><p className="mt-1 break-all">{itemDetail.distributionId || '尚未划拨'}</p></div>
-            <div><p className="text-xs text-muted-foreground">分配时间</p><p className="mt-1">{itemDetail.allocatedAt ? formatDateTime(itemDetail.allocatedAt, '长期有效') : '尚未分配'}</p></div>
-            <div><p className="text-xs text-muted-foreground">绑定时间</p><p className="mt-1">{itemDetail.boundAt ? formatDateTime(itemDetail.boundAt, '长期有效') : '尚未绑定'}</p></div>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-
-  return (
-    <>
-      <Sheet open={batch != null} onOpenChange={(next) => !voidBusy && onOpenChange(next)}>
-        <SheetContent className="!w-full sm:!w-[90vw] sm:!max-w-6xl overflow-y-auto px-4 pb-4">
-          <SheetHeader className="min-w-0">
-            <SheetTitle>制造批次详情</SheetTitle>
-            <SheetDescription>查看批次生成的制造项及其当前状态。列表不会展示 Device Secret 明文。</SheetDescription>
-          </SheetHeader>
-          {batch ? (
-            <div className="min-w-0 space-y-4">
-              {batchError ? <Alert className="rounded-xl border-destructive/30 bg-destructive/5 text-destructive"><CircleAlert className="size-4" aria-hidden /><AlertDescription>{batchError instanceof Error ? batchError.message : '批次详情加载失败，请刷新重试。'}</AlertDescription></Alert> : null}
-              <div className="grid gap-2 rounded-xl border bg-muted/20 p-3 sm:grid-cols-4">
-                <div className="min-w-0"><p className="text-xs text-muted-foreground">批次 ID</p><code className="mt-1 block break-all font-mono text-xs">{detail?.batchId ?? batch.batchId}</code></div>
-                <div><p className="text-xs text-muted-foreground">状态</p><div className="mt-1">{statusBadge(batchStatusLabel[getBatchDisplayStatus(detail ?? batch)] ?? (detail ?? batch).status, getBatchTone((detail ?? batch).status))}</div></div>
-                <div><p className="text-xs text-muted-foreground">目标数量</p><p className="mt-1 font-semibold tabular-nums">{formatNumber((detail ?? batch).targetQuantity)}</p></div>
-                <div><p className="text-xs text-muted-foreground">剩余可领取 / 已作废</p><p className="mt-1 text-sm tabular-nums">{formatNumber((detail ?? batch).availableCount)} / {formatNumber((detail ?? batch).voidCount)}</p></div>
-              </div>
-
-              <div className="min-w-0 space-y-3 rounded-xl border">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5">
-                  <div><h3 className="text-sm font-semibold">制造项</h3><p className="mt-0.5 text-xs text-muted-foreground">制造项是单台设备的凭证与硬件身份关联记录。</p></div>
-                  {batchLoading ? <span className="text-xs text-muted-foreground">正在刷新批次…</span> : null}
-                </div>
-                <div className="grid gap-2 px-3 pt-1 md:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1fr)]">
-                  <Select value={itemStatusFilter} onValueChange={(value) => setItemStatusFilter(value ?? 'ALL')}>
-                    <SelectTrigger aria-label="制造项状态" className="w-full"><SelectValue placeholder="全部状态" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ALL">全部状态</SelectItem>
-                      <SelectItem value="AVAILABLE">可绑定</SelectItem>
-                      <SelectItem value="BOUND">已绑定</SelectItem>
-                      <SelectItem value="EXPIRED">已过期</SelectItem>
-                      <SelectItem value="VOID">已作废</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Input aria-label="硬件身份前缀" value={hardwareUuidPrefix} onChange={(event) => setHardwareUuidPrefix(event.target.value)} placeholder="按硬件身份前缀筛选" />
-                  <Input aria-label="凭证 ID" value={credentialIdFilter} onChange={(event) => setCredentialIdFilter(event.target.value)} placeholder="按凭证 ID 精确筛选" />
-                </div>
-                {itemsError ? <Alert className="mx-3 rounded-xl border-destructive/30 bg-destructive/5 text-destructive"><CircleAlert className="size-4" aria-hidden /><AlertDescription>{itemsError instanceof Error ? itemsError.message : '制造项列表加载失败，请重试。'}</AlertDescription></Alert> : null}
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader><TableRow><TableHead>制造项</TableHead><TableHead>硬件身份</TableHead><TableHead>状态</TableHead><TableHead>凭证</TableHead><TableHead>绑定信息</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
-                    <TableBody>
-                      {itemsLoading && itemPages == null ? <TableRow><TableCell colSpan={6} className="h-28 text-center text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" aria-hidden />正在加载制造项…</TableCell></TableRow> : null}
-                      {!itemsLoading && items.length === 0 ? <TableRow><TableCell colSpan={6} className="h-28 text-center text-sm text-muted-foreground">当前筛选条件下没有制造项。</TableCell></TableRow> : null}
-                      {items.map((item) => (
-                        <Fragment key={item.itemId}>
-                          <TableRow className={cn('transition-colors hover:bg-muted/20', selectedItemId === item.itemId && 'bg-muted/30')}>
-                            <TableCell className="whitespace-normal"><button type="button" className="max-w-full break-all whitespace-normal text-left font-medium underline-offset-4 hover:underline" onClick={() => void openItemDetail(item)}>{item.itemId}</button><div className="mt-1 text-xs text-muted-foreground">创建于 {formatDateTime(item.createTime)}</div></TableCell>
-                            <TableCell className="whitespace-normal break-all"><code className="break-all font-mono text-xs">{item.hardwareUuid}</code></TableCell>
-                            <TableCell>{statusBadge(manufacturingItemStatusLabel[item.status] ?? item.status, getManufacturingItemTone(item.status))}</TableCell>
-                            <TableCell className="whitespace-normal break-all"><code className="break-all font-mono text-xs">{item.credentialId}</code><div className="mt-1 text-xs text-muted-foreground">v{item.credentialVersion}</div></TableCell>
-                            <TableCell className="whitespace-normal break-words text-sm">{item.status === 'BOUND' ? item.boundDeviceId || '已绑定设备' : item.status === 'AVAILABLE' ? '尚未绑定' : item.status === 'VOID' ? '已作废' : '—'}</TableCell>
-                            <TableCell><div className="flex justify-end gap-1.5"><Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={() => void openItemDetail(item)}><Eye className="size-3.5" aria-hidden />查看</Button>{canManage && item.status === 'AVAILABLE' ? <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={() => { setPendingVoid(item); setVoidReason(''); }}><Ban className="size-3.5" aria-hidden />作废</Button> : null}</div></TableCell>
-                          </TableRow>
-                          {selectedItemId === item.itemId ? <TableRow className="bg-muted/10"><TableCell colSpan={6} className="p-3">{itemDetailPanel}</TableCell></TableRow> : null}
-                        </Fragment>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-                {hasMoreItems ? <div className="flex justify-center border-t p-2.5"><Button type="button" variant="outline" size="sm" onClick={() => void setItemPageCount(itemPageCount + 1)} disabled={itemsValidating} className="gap-1.5">{itemsValidating ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}加载更多</Button></div> : null}
-              </div>
-
-            </div>
-          ) : null}
-          <SheetFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={voidBusy}>关闭</Button></SheetFooter>
-        </SheetContent>
-      </Sheet>
-
-      <AlertDialog open={canManage && pendingVoid != null} onOpenChange={(open) => { if (!open && !voidBusy) { setPendingVoid(null); setVoidReason(''); } }}>
-        <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>作废这个制造项？</AlertDialogTitle><AlertDialogDescription>作废后该制造项不能再绑定设备，关联的设备凭证也会被吊销。这个操作不可恢复，请确认当前硬件身份和凭证版本。</AlertDialogDescription></AlertDialogHeader>
-          {pendingVoid ? <div className="space-y-2"><div className="rounded-lg border bg-muted/20 p-3 text-xs"><div className="flex items-center justify-between gap-3"><span className="text-muted-foreground">制造项</span><code className="font-mono">{pendingVoid.itemId}</code></div><div className="mt-2 flex items-center justify-between gap-3"><span className="text-muted-foreground">硬件身份</span><code className="font-mono">{pendingVoid.hardwareUuid}</code></div></div><Label htmlFor="manufacturing-void-reason">作废说明（可选）</Label><Input id="manufacturing-void-reason" value={voidReason} onChange={(event) => setVoidReason(event.target.value)} maxLength={256} placeholder="例如：产线抽检失败" /></div> : null}
-          <AlertDialogFooter><AlertDialogCancel disabled={voidBusy}>取消</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={voidBusy} onClick={(event) => { event.preventDefault(); void voidItem(); }}>{voidBusy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Ban className="size-4" aria-hidden />}确认作废</AlertDialogAction></AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
-  );
-}
-
-function AllocateDialog({
-  batch: initialBatch,
-  batches,
-  open,
-  onOpenChange,
-  onCreated,
-}: {
-  batch: CredentialManufacturingBatchView | null;
-  batches: CredentialManufacturingBatchView[];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCreated: () => Promise<unknown>;
-}) {
-  const [selectedBatchId, setSelectedBatchId] = useState('');
-  const batch = batches.find((item) => item.batchId === selectedBatchId) ?? null;
-  useEffect(() => {
-    if (open) { setSelectedBatchId(initialBatch?.batchId ?? ''); setQuantity(''); setReference(''); }
-  }, [open, initialBatch]);
   const [quantity, setQuantity] = useState('');
   const [reference, setReference] = useState('');
+  const [requestId] = useState(() => uuidv4());
   const [busy, setBusy] = useState(false);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!batch) return;
+    if (!canClaimOrder(batch)) {
+      toast.error('订单已到期或额度已领完。');
+      return;
+    }
     const parsedQuantity = Number(quantity);
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1 || parsedQuantity > batch.availableCount) {
       toast.error(`领取数量需要在 1 到 ${formatNumber(batch.availableCount)} 之间。`);
       return;
     }
-    if (!reference.trim()) {
-      toast.error('请填写领取单引用。');
-      return;
-    }
     setBusy(true);
     try {
-      await openPlatformPost('/api/v1/credential-distributions', {
+      const distribution = await openPlatformPost<CredentialDistributionView>('/api/v1/credential-distributions', {
         batchId: batch.batchId,
         quantity: parsedQuantity,
-        distributionRequestId: reference.trim(),
+        distributionRequestId: reference.trim() || requestId,
       });
-      toast.success('领取单已创建，可继续导出。');
-      setQuantity('');
-      setReference('');
+      toast.success(`领取单已创建，已签发 ${formatNumber(distribution.requestedQuantity)} 份凭证。`);
       onOpenChange(false);
-      await onCreated();
+      await onCreated(distribution).catch(() => toast.error('领取单已创建，列表刷新失败。'));
     } catch (error) {
       toast.error(error instanceof OpenPlatformApiError ? error.message : '创建领取单失败，请稍后重试。');
     } finally {
@@ -856,43 +491,39 @@ function AllocateDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Dialog open onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>创建领取单</DialogTitle>
-          <DialogDescription>从选定批次领取凭证。创建后成员固定，可导出交付。</DialogDescription>
+          <DialogDescription>提交后将签发本次领取的设备凭证，记入同一张领取单。</DialogDescription>
         </DialogHeader>
-        <div className="space-y-2"><Label>来源批次</Label><Select value={selectedBatchId} onValueChange={(value) => { setSelectedBatchId(value ?? ''); setQuantity(''); }}><SelectTrigger className="w-full" aria-label="选择来源批次"><SelectValue placeholder="请选择制造批次" /></SelectTrigger><SelectContent>{batches.filter((item) => item.availableCount > 0).map((item) => <SelectItem key={item.batchId} value={item.batchId}>{item.batchId} · 可绑定 {formatNumber(item.availableCount)}</SelectItem>)}</SelectContent></Select></div>
-        {batch ? (
-          <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-            <div className="rounded-xl border bg-muted/20 p-3 text-sm">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">批次</span>
-                <code className="font-mono text-xs">{batch.batchId}</code>
-              </div>
-              <div className="mt-2 flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">可绑定制造项（含已划拨）</span>
-                <span className="font-semibold tabular-nums">{formatNumber(batch.availableCount)}</span>
-              </div>
+        <form className="space-y-4" onSubmit={(event) => void submit(event)}>
+          <div className="rounded-xl border bg-muted/20 p-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-muted-foreground">订单</span>
+              <code className="font-mono text-xs">{batch.batchId}</code>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="distribution-quantity">领取数量</Label>
-              <Input required id="distribution-quantity" type="number" min={1} max={batch.availableCount} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="输入本次领取数量" />
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <span className="text-muted-foreground">剩余可领取</span>
+              <span className="font-semibold tabular-nums">{formatNumber(batch.availableCount)}</span>
             </div>
-            <p className="text-xs text-muted-foreground">已划拨成员不能重复领取，服务会核对实际剩余数量。</p>
-            <div className="space-y-2">
-              <Label htmlFor="distribution-reference">领取单引用</Label>
-              <Input required id="distribution-reference" value={reference} onChange={(event) => setReference(event.target.value)} placeholder="例如：上海一期 / 产线 A" />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>取消</Button>
-              <Button type="submit" disabled={busy} className="gap-1.5">
-                {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <PackageCheck className="size-4" aria-hidden />}
-                确认领取
-              </Button>
-            </DialogFooter>
-          </form>
-        ) : <p className="text-sm text-muted-foreground">选择来源批次后，填写本次领取数量和领取单引用。</p>}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="distribution-quantity">领取数量</Label>
+            <Input required id="distribution-quantity" type="number" min={1} max={batch.availableCount} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="输入本次领取数量" />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="distribution-reference">领取单引用（可选）</Label>
+            <Input maxLength={128} id="distribution-reference" value={reference} onChange={(event) => setReference(event.target.value)} placeholder="填写产线领用单号，或留空自动生成" />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>取消</Button>
+            <Button type="submit" disabled={busy} className="gap-1.5">
+              {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <PackageCheck className="size-4" aria-hidden />}
+              确认领取
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
@@ -918,7 +549,7 @@ function ExportDialog({
       await openPlatformPost('/api/v1/credential-exports', { distributionId: distribution.distributionId, format });
       toast.success('导出任务已创建，完成后可签发下载链接。');
       onOpenChange(false);
-      await onCreated();
+      await onCreated().catch(() => toast.error('记录已创建，列表刷新失败。'));
     } catch (error) {
       toast.error(error instanceof OpenPlatformApiError ? error.message : '导出任务创建失败，请稍后重试。');
     } finally {
@@ -936,7 +567,7 @@ function ExportDialog({
         {distribution ? (
           <form className="space-y-4" onSubmit={(event) => void submit(event)}>
             <div className="rounded-xl border bg-muted/20 p-3 text-sm">
-              <div className="flex items-center justify-between gap-3"><span className="text-muted-foreground">固定集合</span><span className="font-semibold tabular-nums">{formatNumber(distribution.allocatedQuantity)} 台</span></div>
+              <div className="flex items-center justify-between gap-3"><span className="text-muted-foreground">领取数量</span><span className="font-semibold tabular-nums">{formatNumber(distribution.requestedQuantity)} 份</span></div>
               <div className="mt-2 flex items-center justify-between gap-3"><span className="text-muted-foreground">领取单引用</span><span>{distribution.distributionRequestId}</span></div>
             </div>
             <div className="space-y-2">
@@ -967,6 +598,143 @@ function ExportDialog({
   );
 }
 
+function CredentialState({ credential }: { credential: CredentialSummaryView }) {
+  const { credentialStatus, accessState } = credential;
+  return <div className="flex flex-wrap gap-1.5">
+    {statusBadge(credentialStatusLabel[credentialStatus], getCredentialTone(credentialStatus))}
+    {credential.isDeleted ? statusBadge('已删除') : (credentialStatus === 'ACTIVE' || credentialStatus === 'RETIRING')
+      && statusBadge(accessState === 'ENABLED' ? '未冻结' : accessStateLabel[accessState], accessState === 'FROZEN' ? 'warning' : 'default')}
+  </div>;
+}
+
+type CredentialActionTarget = { credential: CredentialSummaryView; action: CredentialAction };
+
+function CredentialActions({ credential, onAction }: {
+  credential: CredentialSummaryView;
+  onAction: (target: CredentialActionTarget) => void;
+}) {
+  if (credential.isDeleted || credential.credentialStatus === 'REVOKED' || credential.credentialStatus === 'EXPIRED') return null;
+  return <>
+    <Button variant="ghost" size="sm" onClick={() => onAction({ credential, action: credential.accessState === 'ENABLED' ? 'FREEZE' : 'UNFREEZE' })}>
+      {credential.accessState === 'ENABLED' ? '冻结' : '解冻'}
+    </Button>
+    <Button variant="ghost" size="sm" className="text-destructive" onClick={() => onAction({ credential, action: 'REVOKE' })}>吊销</Button>
+  </>;
+}
+
+const productCredentialSearchLabels: Record<string, string> = {
+  hardwareUuid: '设备 UUID', deviceId: '设备 ID', credentialFamilyId: '凭证族 ID',
+};
+const pickupCredentialSearchLabels: Record<string, string> = {
+  ...productCredentialSearchLabels, credentialId: '凭证 ID', hardwareUuidPrefix: '设备 UUID 前缀',
+};
+
+const initialCredentialFilters = { field: 'hardwareUuid', value: '', status: 'ALL', access: 'ALL' };
+
+function useDeviceCredentialList(productId?: string, distributionId?: string) {
+  const [filters, setFilters] = useState(initialCredentialFilters);
+  const getKey = (page: number, previous: CursorResult<CredentialSummaryView> | null) => {
+    if (!productId || (page > 0 && (!previous?.hasMore || !previous.nextCursor))) return null;
+    const params = new URLSearchParams({ limit: '20' });
+    if (previous?.nextCursor) params.set('cursor', previous.nextCursor);
+    if (filters.value) params.set(filters.field, filters.value);
+    if (filters.status !== 'ALL') params.set('credentialStatus', filters.status);
+    if (filters.access !== 'ALL') params.set('accessState', filters.access);
+    if (distributionId) return `/api/v1/credential-distributions/${encodeURIComponent(distributionId)}/credentials?${params}`;
+    params.set('productId', productId);
+    params.set('kind', 'DEVICE_SECRET');
+    return `/api/v1/credentials?${params}`;
+  };
+  const { data, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<CursorResult<CredentialSummaryView>>(getKey, openPlatformGetFetcher);
+  return {
+    filters, setFilters, error, isLoading, isValidating, mutate,
+    items: data?.flatMap((page) => page.items) ?? [],
+    hasMore: data?.[data.length - 1]?.hasMore ?? false,
+    loadMore: () => setSize(size + 1),
+  };
+}
+
+function DeviceCredentialList({ list, distributionId, canManage, onUpdated, emptyMessage }: {
+  list: ReturnType<typeof useDeviceCredentialList>;
+  distributionId?: string;
+  canManage: boolean;
+  onUpdated: () => Promise<unknown>;
+  emptyMessage: string;
+}) {
+  const { filters, setFilters, items, error, isLoading, mutate } = list;
+  const [searchText, setSearchText] = useState(filters.value);
+  const [action, setAction] = useState<CredentialActionTarget | null>(null);
+  const fields = distributionId ? pickupCredentialSearchLabels : productCredentialSearchLabels;
+  const columnCount = distributionId ? 8 : 7;
+  const filtered = !!filters.value || filters.status !== 'ALL' || filters.access !== 'ALL';
+
+  return <div className="space-y-3">
+    <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+      event.preventDefault();
+      setFilters({ ...filters, value: searchText.trim() });
+    }}>
+      <Select value={filters.field} onValueChange={(field) => {
+        setSearchText('');
+        setFilters({ ...filters, field: field ?? 'hardwareUuid', value: '' });
+      }}>
+        <SelectTrigger className="w-36" aria-label="凭证查询字段"><SelectValue>{fields[filters.field]}</SelectValue></SelectTrigger>
+        <SelectContent>{Object.entries(fields).map(([field, label]) => <SelectItem key={field} value={field}>{label}</SelectItem>)}</SelectContent>
+      </Select>
+      <Input className="w-70 max-w-full" aria-label={fields[filters.field]} value={searchText} onChange={(event) => setSearchText(event.target.value)}
+        placeholder={filters.field === 'hardwareUuidPrefix' ? '输入设备 UUID 前缀' : `输入完整${fields[filters.field]}，精确查询`} />
+      <Select value={filters.status} onValueChange={(status) => setFilters({ ...filters, status: status ?? 'ALL' })}>
+        <SelectTrigger className="w-36" aria-label="筛选凭证状态"><SelectValue>{credentialStatusLabel[filters.status] ?? '全部凭证状态'}</SelectValue></SelectTrigger>
+        <SelectContent><SelectItem value="ALL">全部凭证状态</SelectItem>{Object.entries(credentialStatusLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+      </Select>
+      <Select value={filters.access} onValueChange={(access) => setFilters({ ...filters, access: access ?? 'ALL' })}>
+        <SelectTrigger className="w-36" aria-label="筛选访问状态"><SelectValue>{filters.access === 'ALL' ? '全部访问状态' : filters.access === 'ENABLED' ? '未冻结' : '已冻结'}</SelectValue></SelectTrigger>
+        <SelectContent><SelectItem value="ALL">全部访问状态</SelectItem><SelectItem value="ENABLED">未冻结</SelectItem><SelectItem value="FROZEN">已冻结</SelectItem></SelectContent>
+      </Select>
+      <Button type="submit" variant="outline" className="h-8!">查询</Button>
+      {(filtered || searchText) && <Button type="button" variant="ghost" className="h-8!" onClick={() => {
+        setSearchText('');
+        setFilters({ ...initialCredentialFilters, field: filters.field });
+      }}>重置</Button>}
+    </form>
+    <div className="overflow-hidden rounded-xl border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>设备身份</TableHead>
+            <TableHead>凭证版本</TableHead>
+            <TableHead>状态</TableHead>
+            <TableHead>凭证族</TableHead>
+            <TableHead>领取单号</TableHead>
+            {distributionId && <TableHead>失效时间</TableHead>}
+            <TableHead>更新时间</TableHead>
+            <TableHead>操作</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {isLoading || (error && items.length === 0) ? <RequestTableState colSpan={columnCount} error={error} loading={isLoading} onRetry={() => void mutate()} />
+            : items.length === 0 ? <TableRow><TableCell colSpan={columnCount} className="h-32 text-center text-sm text-muted-foreground">{filtered ? '没有符合条件的设备凭证。' : emptyMessage}</TableCell></TableRow>
+            : items.map((credential) => <TableRow key={credential.credentialId}>
+              <TableCell><div className="font-medium">{credential.deviceId || '未绑定设备'}</div><div className="mt-1 font-mono text-xs text-muted-foreground">{credential.hardwareUuid || '—'}</div></TableCell>
+              <TableCell><span className="font-mono text-xs">v{credential.versionNo}</span><div className="mt-1 text-xs text-muted-foreground">{credential.credentialId}</div></TableCell>
+              <TableCell><CredentialState credential={credential} /></TableCell>
+              <TableCell><code className="font-mono text-xs text-muted-foreground">{credential.credentialFamilyId}</code></TableCell>
+              <TableCell><code className="font-mono text-xs">{credential.distributionId ?? '—'}</code></TableCell>
+              {distributionId && <TableCell>{formatDateTime(credential.expiresAt, '长期有效')}</TableCell>}
+              <TableCell>{formatDateTime(credential.updateTime)}</TableCell>
+              <TableCell><div className="flex gap-1.5">{canManage && <CredentialActions credential={credential} onAction={setAction} />}</div></TableCell>
+            </TableRow>)}
+        </TableBody>
+      </Table>
+    </div>
+    {error && items.length > 0 && <ApiErrorAlert message="加载或刷新凭证失败，已保留当前列表。" onRetry={() => void mutate()} />}
+    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      <span aria-live="polite">{isLoading ? '正在加载凭证…' : `已显示 ${formatNumber(items.length)} 项${filtered ? '（筛选结果）' : ''}`}</span>
+      {list.hasMore && <Button variant="outline" size="sm" disabled={list.isValidating} onClick={() => void list.loadMore()}>加载更多</Button>}
+    </div>
+    <CredentialActionDialog target={canManage ? action : null} onOpenChange={(open) => { if (!open) setAction(null); }} onCompleted={() => Promise.all([mutate(), onUpdated()])} />
+  </div>;
+}
+
 function DistributionDetailPanel({ distribution, canManage, onClose, onExport, onUpdated }: {
   distribution: CredentialDistributionView;
   canManage: boolean;
@@ -974,75 +742,27 @@ function DistributionDetailPanel({ distribution, canManage, onClose, onExport, o
   onExport: (distribution: CredentialDistributionView) => void;
   onUpdated: () => Promise<unknown>;
 }) {
-  const [status, setStatus] = useState('ALL');
-  const [search, setSearch] = useState('');
-  const [uuidPrefix, setUuidPrefix] = useState('');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [pendingVoid, setPendingVoid] = useState<CredentialManufacturingItemView | null>(null);
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
+  const list = useDeviceCredentialList(distribution.productId, distribution.distributionId);
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => { headingRef.current?.focus(); }, []);
-  const getKey = (pageIndex: number, previous: CursorResult<CredentialManufacturingItemView> | null) => {
-    if (pageIndex > 0 && !previous?.hasMore) return null;
-    const params = new URLSearchParams({ limit: '20' });
-    if (previous?.nextCursor) params.set('cursor', previous.nextCursor);
-    if (status !== 'ALL') params.set('status', status);
-    if (uuidPrefix) params.set('hardwareUuidPrefix', uuidPrefix);
-    return `/api/v1/credential-distributions/${encodeURIComponent(distribution.distributionId)}/items?${params}`;
-  };
-  const { data: pages, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<CursorResult<CredentialManufacturingItemView>>(getKey, openPlatformGetFetcher);
-  const items = pages?.flatMap((page) => page.items) ?? [];
-  const hasMore = pages?.[pages.length - 1]?.hasMore ?? false;
-  const filtered = status !== 'ALL' || !!uuidPrefix;
-  const voidItem = async () => {
-    if (!canManage || !pendingVoid || !reason.trim()) return;
-    setBusy(true);
-    try {
-      await openPlatformPost<CredentialManufacturingItemView>(`/api/v1/credential-batches/${encodeURIComponent(pendingVoid.batchId)}/items/${encodeURIComponent(pendingVoid.itemId)}/void`, {
-        reasonCode: 'MANUAL_VOID', reason: reason.trim(), expectedVersion: pendingVoid.version,
-      });
-    } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : '作废失败，请刷新成员状态后重试。');
-      setBusy(false);
-      return;
-    }
-    setPendingVoid(null);
-    setReason('');
-    toast.success('制造项已作废，关联设备凭证已吊销。');
-    // 作废是既成事实，刷新失败不能提示用户再次执行作废。
-    const refreshed = await Promise.allSettled([mutate(), onUpdated()]);
-    if (refreshed.some((result) => result.status === 'rejected')) toast.error('作废已完成，列表刷新失败，请手动刷新。');
-    setBusy(false);
-  };
   return <section className="space-y-4" aria-labelledby="pickup-detail-heading">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}><ArrowLeft className="mr-1 size-4" aria-hidden />返回领取单</Button>
-      <div className="flex gap-2"><Button variant="outline" size="sm" disabled={isValidating || busy} onClick={() => void mutate()}><RefreshCw className="mr-1 size-4" aria-hidden />刷新成员</Button>{canManage && distribution.status === 'FROZEN' && <Button size="sm" onClick={() => onExport(distribution)}><CloudDownload className="mr-1 size-4" aria-hidden />导出凭证</Button>}</div>
+      <Button variant="ghost" size="sm" onClick={onClose}><ArrowLeft className="mr-1 size-4" aria-hidden />返回领取单</Button>
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" disabled={list.isValidating} onClick={() => void list.mutate()}><RefreshCw className="mr-1 size-4" aria-hidden />刷新凭证</Button>
+        {canManage && <Button size="sm" onClick={() => onExport(distribution)}><CloudDownload className="mr-1 size-4" aria-hidden />导出凭证</Button>}
+      </div>
     </div>
     <div className="space-y-2">
-      <h2 id="pickup-detail-heading" ref={headingRef} tabIndex={-1} className="break-all text-lg font-semibold outline-none">{distribution.distributionRequestId || '领取单详情'}</h2>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm"><span>领取总量 <strong className="tabular-nums">{formatNumber(distribution.allocatedQuantity)} 份</strong></span>{statusBadge(distributionStatusLabel[distribution.status] ?? distribution.status, getDistributionTone(distribution.status))}<span className="text-muted-foreground">领取时间 {formatDateTime(distribution.frozenAt, '长期有效')}</span></div>
-      <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1">单据信息</summary><dl className="mt-2 grid gap-2 sm:grid-cols-2"><div><dt>领取单 ID</dt><dd className="mt-1 break-all font-mono">{distribution.distributionId}</dd></div><div><dt>来源批次</dt><dd className="mt-1 break-all font-mono">{distribution.batchId}</dd></div></dl></details>
+      <h2 id="pickup-detail-heading" ref={headingRef} tabIndex={-1} className="break-all text-lg font-semibold outline-none">领取单 {distribution.distributionId}</h2>
+      <p className="text-sm">已领取 <strong>{formatNumber(distribution.requestedQuantity)}</strong> 份 · {formatDateTime(distribution.createTime)}</p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 break-all text-xs text-muted-foreground">
+        <span>领取单引用 <code>{distribution.distributionRequestId}</code></span><span>来源订单 <code>{distribution.batchId}</code></span>
+      </div>
     </div>
-    {!canManage && <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">当前产品仅可查看历史成员，不能作废或导出凭证。</p>}
-    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); setUuidPrefix(search.trim()); setExpandedId(null); }}>
-      <div className="flex min-w-48 flex-1 flex-col gap-1.5"><Label htmlFor="pickup-uuid-search">UUID</Label><Input id="pickup-uuid-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="输入完整 UUID 或前缀" /></div>
-      <div className="flex w-36 flex-col gap-1.5"><Label>制造项状态</Label><Select value={status} onValueChange={(value) => { setStatus(value ?? 'ALL'); setExpandedId(null); }}><SelectTrigger aria-label="筛选领取单成员状态"><SelectValue>{status === 'ALL' ? '全部状态' : manufacturingItemStatusLabel[status]}</SelectValue></SelectTrigger><SelectContent><SelectItem value="ALL">全部状态</SelectItem>{Object.entries(manufacturingItemStatusLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
-      <Button type="submit" variant="outline" className="h-8!">查询</Button>{(filtered || search) && <Button type="button" variant="ghost" className="h-8!" onClick={() => { setSearch(''); setUuidPrefix(''); setStatus('ALL'); setExpandedId(null); }}>重置</Button>}
-    </form>
-    <div className="overflow-hidden rounded-xl border"><Table><TableHeader><TableRow><TableHead>设备 UUID</TableHead><TableHead>制造项状态</TableHead><TableHead>设备绑定</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader><TableBody>
-      {isLoading || (error && items.length === 0) ? <RequestTableState colSpan={4} loading={isLoading} error={error} onRetry={() => void mutate()} /> : items.length === 0 ? <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground">{filtered ? '没有符合条件的制造项，请调整筛选条件。' : '本领取单暂无制造项。'}</TableCell></TableRow> : items.map((item) => <Fragment key={item.itemId}>
-        <TableRow><TableCell className="break-all font-mono text-xs">{item.hardwareUuid}</TableCell><TableCell>{statusBadge(manufacturingItemStatusLabel[item.status] ?? item.status, item.status === 'VOID' ? 'danger' : 'default')}</TableCell><TableCell className="text-sm">{item.boundDeviceId ? <span className="break-all font-mono text-xs">{item.boundDeviceId}</span> : '未绑定'}</TableCell><TableCell><div className="flex justify-end gap-1"><Button variant="ghost" size="sm" aria-expanded={expandedId === item.itemId} aria-controls={`pickup-item-${item.itemId}`} onClick={() => setExpandedId(expandedId === item.itemId ? null : item.itemId)}>{expandedId === item.itemId ? '收起' : '详情'}</Button>{canManage && item.status === 'AVAILABLE' && !item.boundDeviceId && (item.expiresAt == null || item.expiresAt > Date.now()) && <Button variant="ghost" size="sm" className="text-destructive" disabled={busy} onClick={() => { setPendingVoid(item); setReason(''); }}>作废</Button>}</div></TableCell></TableRow>
-        {expandedId === item.itemId && <TableRow id={`pickup-item-${item.itemId}`}><TableCell colSpan={4} className="bg-muted/20"><dl className="grid gap-3 py-2 text-xs sm:grid-cols-2"><div><dt className="text-muted-foreground">制造项 ID</dt><dd className="mt-1 break-all font-mono">{item.itemId}</dd></div><div><dt className="text-muted-foreground">凭证 ID · 版本</dt><dd className="mt-1 break-all font-mono">{item.credentialId} · v{item.credentialVersion}</dd></div><div><dt className="text-muted-foreground">领取时间</dt><dd className="mt-1">{formatDateTime(item.allocatedAt, '长期有效')}</dd></div><div><dt className="text-muted-foreground">失效时间</dt><dd className="mt-1">{formatDateTime(item.expiresAt, '长期有效')}</dd></div></dl></TableCell></TableRow>}
-      </Fragment>)}
-    </TableBody></Table></div>
-    {error && items.length > 0 && <ApiErrorAlert message="加载或刷新成员失败，已保留当前列表。" onRetry={() => void mutate()} />}
-    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span aria-live="polite">{isLoading ? '正在加载成员…' : `已显示 ${formatNumber(items.length)} 项${filtered ? '（筛选结果）' : ''}`}</span>{hasMore && <Button variant="outline" size="sm" disabled={isValidating} onClick={() => void setSize(size + 1)}>{isValidating ? '加载中…' : '加载更多'}</Button>}</div>
-    <AlertDialog open={pendingVoid != null} onOpenChange={(open) => { if (!open && !busy) setPendingVoid(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>作废这份生产凭证？</AlertDialogTitle><AlertDialogDescription>关联设备凭证将永久吊销，设备不能再使用它接入。该项仍保留在本领取单中，不会退回可领取库存。</AlertDialogDescription></AlertDialogHeader><p className="break-all font-mono text-xs">UUID：{pendingVoid?.hardwareUuid}</p><div className="space-y-2"><Label htmlFor="pickup-void-reason">作废原因</Label><Input id="pickup-void-reason" value={reason} onChange={(event) => setReason(event.target.value)} disabled={busy} placeholder="例如：产线损坏，停止使用" /></div><AlertDialogFooter><AlertDialogCancel disabled={busy}>取消</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={busy || !reason.trim() || !canManage} onClick={(event) => { event.preventDefault(); void voidItem(); }}>{busy ? '正在作废…' : '确认作废'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <DeviceCredentialList list={list} distributionId={distribution.distributionId} canManage={canManage} onUpdated={onUpdated} emptyMessage="这张领取单没有凭证。" />
   </section>;
 }
-
 
 function PreRegistrationDialog({
   open,
@@ -1201,19 +921,20 @@ function CredentialsPageSkeleton() {
 
 const ProductCredentialsPage = () => {
   const { projectId = '', productId = '' } = useParams<{ projectId: string; productId: string }>();
+  return <ProductCredentials key={`${projectId}/${productId}`} projectId={projectId} productId={productId} />;
+};
+
+function ProductCredentials({ projectId, productId }: { projectId: string; productId: string }) {
   const [activeTab, setActiveTab] = useState('');
-  const [allocationOpen, setAllocationOpen] = useState(false);
-  const [distributionBatchFilter, setDistributionBatchFilter] = useState('ALL');
+  const { mutate: mutateCache } = useSWRConfig();
+  const [distributionOrderId, setDistributionOrderId] = useState('');
   const [batchDialogOpen, setBatchDialogOpen] = useState(false);
-  const [manufacturingBatch, setManufacturingBatch] = useState<CredentialManufacturingBatchView | null>(null);
-  const [allocateBatch, setAllocateBatch] = useState<CredentialManufacturingBatchView | null>(null);
+  const [claimOrderId, setClaimOrderId] = useState('');
   const [exportDistribution, setExportDistribution] = useState<CredentialDistributionView | null>(null);
   const [distributionDetail, setDistributionDetail] = useState<CredentialDistributionView | null>(null);
   const [preRegistrationDialogOpen, setPreRegistrationDialogOpen] = useState(false);
   const [resetCredential, setResetCredential] = useState<CredentialSummaryView | null>(null);
   const [issueCredentialKind, setIssueCredentialKind] = useState<'PRODUCT_SECRET' | 'DEVICE_SECRET' | null>(null);
-  const [pendingCredentialAction, setPendingCredentialAction] = useState<{ credential: CredentialSummaryView; action: CredentialAction } | null>(null);
-  const [rotationCredential, setRotationCredential] = useState<CredentialSummaryView | null>(null);
   const [delivery, setDelivery] = useState<CredentialSecretDeliveryView | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<CredentialPreRegistrationView | null>(null);
   const [busyAction, setBusyAction] = useState(false);
@@ -1225,36 +946,26 @@ const ProductCredentialsPage = () => {
   const supportsDeviceSecret = product?.authMode === 'DEVICE_SECRET';
   const preRegistrationMode = supportsProductSecret && product?.bootstrapMode === 'STRICT';
   const visibleTab = (!supportsDeviceSecret && ['batches', 'distributions', 'exports'].includes(activeTab))
+    || (!supportsProductSecret && activeTab === 'credentials')
     || (!preRegistrationMode && activeTab === 'pre-registrations') || !activeTab
-    ? (supportsDeviceSecret ? 'batches' : preRegistrationMode ? 'pre-registrations' : 'credentials')
+    ? (supportsDeviceSecret ? 'batches' : preRegistrationMode ? 'pre-registrations' : supportsProductSecret ? 'credentials' : 'rotations')
     : activeTab;
-  const batchesKey = canReadCredentials && productId && supportsDeviceSecret ? `/api/v1/credential-batches?productId=${encodeURIComponent(productId)}&limit=100` : null;
-  const credentialsKey = canReadCredentials && productId ? `/api/v1/credentials?productId=${encodeURIComponent(productId)}&limit=100` : null;
+  const getOrderPageKey = (page: number, previous: CursorResult<CredentialOrderView> | null) => {
+    if (!canReadCredentials || !supportsDeviceSecret || !productId) return null;
+    if (page > 0 && (!previous?.hasMore || !previous.nextCursor)) return null;
+    const query = new URLSearchParams({ productId, limit: '100' });
+    if (previous?.nextCursor) query.set('cursor', previous.nextCursor);
+    return `/api/v1/credential-batches?${query}`;
+  };
+  const credentialsKey = canReadCredentials && supportsProductSecret && productId ? `/api/v1/credentials?productId=${encodeURIComponent(productId)}&limit=100` : null;
   const exportsKey = canReadCredentials && productId && supportsDeviceSecret ? `/api/v1/credential-exports?productId=${encodeURIComponent(productId)}&limit=100` : null;
   const rotationsKey = canReadCredentials && productId ? `/api/v1/rotation-tasks?productId=${encodeURIComponent(productId)}&limit=100` : null;
 
-  const { data: batchesData, isLoading: batchesLoading, error: batchesError, mutate: mutateBatches } = useSWR<CursorResult<CredentialManufacturingBatchView>>(batchesKey, openPlatformGetFetcher, { refreshInterval: (data) => data?.items.some((item) => item.status === 'ISSUING') ? 5000 : 0 });
+  const { data: orderPages, isLoading: batchesLoading, isValidating: ordersValidating, error: batchesError,
+    size: orderPageCount, setSize: setOrderPageCount, mutate: mutateBatches } = useSWRInfinite<CursorResult<CredentialOrderView>>(getOrderPageKey, openPlatformGetFetcher);
   const { data: credentialsData, isLoading: credentialsLoading, error: credentialsError, mutate: mutateCredentialOverview } = useSWR<CursorResult<CredentialSummaryView>>(credentialsKey, openPlatformGetFetcher);
-  const [credentialSearchField, setCredentialSearchField] = useState('hardwareUuid');
-  const [credentialSearchText, setCredentialSearchText] = useState('');
-  const [credentialSearch, setCredentialSearch] = useState({ field: 'hardwareUuid', value: '' });
-  const [credentialStatusFilter, setCredentialStatusFilter] = useState('ALL');
-  const [credentialAccessFilter, setCredentialAccessFilter] = useState('ALL');
-  const credentialSearchLabels: Record<string, string> = { hardwareUuid: '设备 UUID', deviceId: '设备 ID', credentialFamilyId: '凭证族 ID' };
-  const getDeviceCredentialPageKey = (pageIndex: number, previous: CursorResult<CredentialSummaryView> | null) => {
-    if (!canReadCredentials || !productId) return null;
-    if (pageIndex > 0 && (!previous?.hasMore || !previous.nextCursor)) return null;
-    const params = new URLSearchParams({ productId, kind: 'DEVICE_SECRET', limit: '20' });
-    if (previous?.nextCursor) params.set('cursor', previous.nextCursor);
-    if (credentialSearch.value) params.set(credentialSearch.field, credentialSearch.value);
-    if (credentialStatusFilter !== 'ALL') params.set('credentialStatus', credentialStatusFilter);
-    if (credentialAccessFilter !== 'ALL') params.set('accessState', credentialAccessFilter);
-    return `/api/v1/credentials?${params}`;
-  };
-  const { data: deviceCredentialPages, error: deviceCredentialError, isLoading: deviceCredentialsLoading, isValidating: deviceCredentialsValidating, size: deviceCredentialPageCount, setSize: setDeviceCredentialPageCount, mutate: mutateDeviceCredentials } = useSWRInfinite<CursorResult<CredentialSummaryView>>(getDeviceCredentialPageKey, openPlatformGetFetcher);
-  const queriedDeviceCredentials = deviceCredentialPages?.flatMap((page) => page.items) ?? [];
-  const deviceCredentialsHasMore = deviceCredentialPages?.[deviceCredentialPages.length - 1]?.hasMore ?? false;
-  const credentialsFiltered = !!credentialSearch.value || credentialStatusFilter !== 'ALL' || credentialAccessFilter !== 'ALL';
+  const deviceList = useDeviceCredentialList(canReadCredentials && supportsProductSecret && visibleTab === 'credentials' ? productId : undefined);
+  const mutateDeviceCredentials = deviceList.mutate;
   const mutateCredentials = useCallback(() => Promise.all([mutateCredentialOverview(), mutateDeviceCredentials()]), [mutateCredentialOverview, mutateDeviceCredentials]);
   const { data: exportsData, isLoading: exportsLoading, error: exportsError, mutate: mutateExports } = useSWR<CursorResult<CredentialExportTaskView>>(exportsKey, openPlatformGetFetcher, { refreshInterval: (data) => data?.items.some((item) => ['PENDING', 'RUNNING'].includes(item.status)) ? 5000 : 0 });
   const getPreRegistrationPageKey = (pageIndex: number, previousPageData: CursorResult<CredentialPreRegistrationView> | null) => {
@@ -1274,12 +985,8 @@ const ProductCredentialsPage = () => {
     }
   }, [preRegistrationPageCount, preRegistrationPages, setPreRegistrationPageCount]);
 
-  const batches = batchesData?.items ?? [];
+  const batches = orderPages?.flatMap((page) => page.items) ?? [];
   const credentials = credentialsData?.items ?? [];
-  const manufacturingState = batches.map((batch) => `${batch.batchId}:${batch.status}`).join(',');
-  useEffect(() => {
-    if (manufacturingState) void mutateCredentials();
-  }, [manufacturingState, mutateCredentials]);
   const exports = exportsData?.items ?? [];
   const [exportClock, setExportClock] = useState(() => Date.now());
   const [exportDownloadPending, setExportDownloadPending] = useState<string | null>(null);
@@ -1295,20 +1002,16 @@ const ProductCredentialsPage = () => {
   const rotations = rotationsData?.items ?? [];
   const productSecret = credentials.find((credential) => credential.kind === 'PRODUCT_SECRET' && credential.credentialStatus === 'ACTIVE');
   const deviceCredentials = credentials.filter((credential) => credential.kind === 'DEVICE_SECRET');
-  const distributionBatchIds = batches.map((batch) => batch.batchId).join(',');
-  const distributionsKey = productId && batchesData ? `/api/v1/credential-distributions?productId=${encodeURIComponent(productId)}&batches=${encodeURIComponent(distributionBatchIds)}` : null;
-  const { data: distributionsData, isLoading: distributionsLoading, error: distributionsError, mutate: mutateDistributions } = useSWR<CredentialDistributionView[]>(distributionsKey, async () => {
-    if (batches.length === 0) return [];
-    const distributionLists = await Promise.all(batches.map((batch) => openPlatformGetFetcher<CredentialDistributionView[]>(`/api/v1/credential-distributions/${encodeURIComponent(batch.batchId)}/distributions`)));
-    return distributionLists.flat();
-  });
-  const distributions = distributionsData ?? [];
-  const sortedDistributions = distributions.filter((item) => distributionBatchFilter === 'ALL' || item.batchId === distributionBatchFilter).sort((left, right) => right.createTime - left.createTime);
-  const allocatedCount = distributions.reduce((sum, distribution) => sum + distribution.allocatedQuantity, 0);
+  const selectedOrder = batches.find((order) => order.batchId === distributionOrderId) ?? batches[0];
+  const claimOrder = batches.find((order) => order.batchId === claimOrderId);
+  const distributionsKey = visibleTab === 'distributions' && selectedOrder ? orderDistributionsKey(selectedOrder.batchId) : null;
+  const { data: distributionsData, isLoading: distributionsLoading, error: distributionsError, mutate: mutateDistributions } =
+    useSWR<CredentialDistributionView[]>(distributionsKey, openPlatformGetFetcher);
+  const sortedDistributions = [...(distributionsData ?? [])].sort((left, right) => right.createTime - left.createTime);
+  const allocatedCount = batches.reduce((sum, order) => sum + order.allocatedQuantity, 0);
   const activeExports = exports.filter((item) => ['PENDING', 'RUNNING'].includes(item.status)).length;
   const canProvision = product?.lifecycleStatus === 'PUBLISHED';
-  const manufacturingFlowEnabled = canProvision && supportsDeviceSecret;
-  const canCreateBatch = manufacturingFlowEnabled;
+  const canManageOrders = canProvision && supportsDeviceSecret;
   const canImportPreRegistrations = canProvision && preRegistrationMode && supportsProductSecret;
   const productSecretOnly = supportsProductSecret && !supportsDeviceSecret;
   const hasErrors = productError || batchesError || credentialsError || exportsError || preRegistrationsError || rotationsError || distributionsError;
@@ -1338,7 +1041,7 @@ const ProductCredentialsPage = () => {
       toast.info('下载链接申请期限已结束，请重新创建导出任务。');
       return;
     }
-    if (!manufacturingFlowEnabled) {
+    if (!canManageOrders) {
       toast.info('当前产品状态不允许签发下载链接。');
       return;
     }
@@ -1356,12 +1059,17 @@ const ProductCredentialsPage = () => {
     }
   };
 
-  const openExportForBatch = (batch: CredentialManufacturingBatchView) => {
-    setDistributionBatchFilter(batch.batchId);
+  const openOrderDistributions = (batch: CredentialOrderView) => {
+    setDistributionDetail(null);
+    setDistributionOrderId(batch.batchId);
     setActiveTab('distributions');
   };
 
   const openDistributionDetail = (distribution: CredentialDistributionView) => setDistributionDetail(distribution);
+
+  const loadMoreOrders = orderPages?.[orderPages.length - 1]?.hasMore && (
+    <Button variant="outline" size="sm" disabled={ordersValidating} onClick={() => void setOrderPageCount(orderPageCount + 1)}>加载更多订单</Button>
+  );
 
   const breadcrumbItems = [
     { to: '/projects', title: '项目' },
@@ -1409,6 +1117,7 @@ const ProductCredentialsPage = () => {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+              {canManageOrders && <Button type="button" size="sm" variant="outline" onClick={() => setIssueCredentialKind('DEVICE_SECRET')}><Plus className="size-3.5" aria-hidden />手动签发</Button>}
               <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => void refreshAll()}>
                 <RefreshCw className="size-3.5" aria-hidden /> 刷新状态
               </Button>
@@ -1425,14 +1134,14 @@ const ProductCredentialsPage = () => {
             <section className="flex flex-col items-start gap-3 rounded-lg border border-dashed bg-muted/10 p-6" aria-labelledby="credentials-publish-title">
               <FileKey2 className="size-6 text-muted-foreground" aria-hidden />
               <h2 id="credentials-publish-title" className="text-base font-semibold">发布产品后，开始准备设备凭证</h2>
-              <p className="max-w-xl text-sm leading-6 text-muted-foreground">先完成产品接入配置和物模型，再检查并发布。发布后即可按接入方式签发密钥、创建量产批次或维护预注册名单。</p>
+              <p className="max-w-xl text-sm leading-6 text-muted-foreground">先完成产品接入配置和物模型，再检查并发布。发布后即可按接入方式签发密钥、创建凭证订单或维护预注册名单。</p>
               <Button nativeButton={false} render={<Link to={`/projects/${projectId}/products/${productId}`} />}>返回产品，完成发布</Button>
             </section>
           ) : <>
           {!canProvision ? (
             <Alert className="rounded-xl border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-100">
               <CircleAlert className="size-4" aria-hidden />
-              <AlertDescription>{product.lifecycleStatus === 'DEPRECATED' ? '产品已废弃，当前为只读档案。可查看历史凭证、批次和领取单；不再支持签发、变更、导出或下载密钥。' : '产品已停用，当前仅可查看历史数据。重新启用产品后可继续操作。'}</AlertDescription>
+              <AlertDescription>{product.lifecycleStatus === 'DEPRECATED' ? '产品已废弃，当前为只读档案。可查看历史凭证、订单和领取单；不再支持签发、变更、导出或下载密钥。' : '产品已停用，当前仅可查看历史数据。重新启用产品后可继续操作。'}</AlertDescription>
             </Alert>
           ) : null}
           {canProvision && productSecretOnly && product.bootstrapMode === 'OPEN' ? (
@@ -1450,16 +1159,16 @@ const ProductCredentialsPage = () => {
 
 
           {batchesLoading || credentialsLoading || exportsLoading || preRegistrationsLoading ? <RequestLoading label="正在加载凭证概览…" /> : batchesError || credentialsError || exportsError || preRegistrationsError ? null : <>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border bg-muted/10 px-3 py-2 text-xs" aria-label="凭证与量产状态">
-            <span className="text-muted-foreground">设备凭证 <span className="ml-1 font-medium tabular-nums text-foreground">{formatNumber(deviceCredentials.length)}</span></span>
-            {supportsDeviceSecret ? <span className="text-muted-foreground">已领取 <span className="ml-1 font-medium tabular-nums text-foreground">{formatNumber(allocatedCount)}</span></span> : null}
+          {(supportsProductSecret || supportsDeviceSecret) && <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border bg-muted/10 px-3 py-2 text-xs" aria-label="凭证与量产状态">
+            {supportsProductSecret && <span className="text-muted-foreground">设备凭证 <span className="ml-1 font-medium tabular-nums text-foreground">{credentialsData?.hasMore ? '≥ ' : ''}{formatNumber(deviceCredentials.length)}</span></span>}
+            {supportsDeviceSecret ? <span className="text-muted-foreground">已领取 <span className="ml-1 font-medium tabular-nums text-foreground">{orderPages?.[orderPages.length - 1]?.hasMore ? '≥ ' : ''}{formatNumber(allocatedCount)}</span></span> : null}
             {supportsDeviceSecret ? <span className="text-muted-foreground">导出中 <span className="ml-1 font-medium tabular-nums text-foreground">{formatNumber(activeExports)}</span></span> : null}
-          </div>
+          </div>}
           {supportsProductSecret ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2"><span className="text-sm font-medium">产品密钥</span>{productSecret ? statusBadge(credentialStatusLabel[productSecret.credentialStatus] ?? productSecret.credentialStatus, getCredentialTone(productSecret.credentialStatus)) : statusBadge('未签发', 'warning')}</div>
-                {productSecret ? <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{productSecret.credentialId} · v{productSecret.versionNo}</p> : <p className="mt-1 text-xs text-muted-foreground">用于设备首次接入。</p>}
+                {productSecret ? <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{productSecret.credentialId} · v{productSecret.versionNo}</p> : null}
               </div>
               <Button type="button" variant={productSecret ? 'destructive' : 'outline'} size="sm" onClick={() => productSecret ? setResetCredential(productSecret) : setIssueCredentialKind('PRODUCT_SECRET')} disabled={!canProvision}>{productSecret ? '强制重置产品密钥' : '签发产品密钥'}</Button>
             </div>
@@ -1468,55 +1177,85 @@ const ProductCredentialsPage = () => {
           </>}
           <Tabs value={visibleTab} onValueChange={(value) => setActiveTab(value as string)} className="flex-col gap-4">
             <TabsList variant="line" className="w-full gap-1 justify-start overflow-x-auto rounded-none border-b px-0">
-              {supportsDeviceSecret ? <TabsTrigger value="batches" className="shrink-0 px-3">量产批次</TabsTrigger> : null}
+              {supportsDeviceSecret ? <TabsTrigger value="batches" className="shrink-0 px-3">凭证订单</TabsTrigger> : null}
               {supportsDeviceSecret ? <TabsTrigger value="distributions" className="shrink-0 px-3">领取单</TabsTrigger> : null}
-              <TabsTrigger value="credentials" className="shrink-0 px-3">设备凭证</TabsTrigger>
+              {supportsProductSecret && <TabsTrigger value="credentials" className="shrink-0 px-3">设备凭证</TabsTrigger>}
               {supportsDeviceSecret ? <TabsTrigger value="exports" className="shrink-0 px-3">导出记录</TabsTrigger> : null}
               {preRegistrationMode ? <TabsTrigger value="pre-registrations" className="shrink-0 px-3">预注册名单</TabsTrigger> : null}
               <TabsTrigger value="rotations" className="shrink-0 px-3">密钥轮换</TabsTrigger>
             </TabsList>
 
             <TabsContent value="batches" className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-start gap-2"><div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 text-muted-foreground"><PackagePlus className="size-3.5" aria-hidden /></div><div className="min-w-0"><h2 className="text-sm font-semibold leading-5">制造批次</h2><p className="mt-1 text-xs leading-4 text-muted-foreground">批量生成设备凭证，完成后可创建领取单。</p></div></div><Button type="button" size="sm" className="gap-1.5" onClick={() => setBatchDialogOpen(true)} disabled={!canCreateBatch}><Plus className="size-3.5" aria-hidden />创建批次</Button></div>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2"><div className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 text-muted-foreground"><PackagePlus className="size-3.5" aria-hidden /></div><h2 className="text-sm font-semibold leading-5">凭证订单</h2></div><Button type="button" size="sm" className="gap-1.5" onClick={() => setBatchDialogOpen(true)} disabled={!canManageOrders}><Plus className="size-3.5" aria-hidden />创建订单</Button></div>
               <div className="overflow-hidden rounded-xl border">
                 <Table>
-                  <TableHeader><TableRow><TableHead>批次</TableHead><TableHead>状态</TableHead><TableHead>数量</TableHead><TableHead>失效时间</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>订单号</TableHead>
+                      <TableHead>状态</TableHead>
+                      <TableHead>订单总量</TableHead>
+                      <TableHead>已领取数量</TableHead>
+                      <TableHead>剩余数量</TableHead>
+                      <TableHead>创建时间</TableHead>
+                      <TableHead>失效时间</TableHead>
+                      <TableHead>操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
                   <TableBody>
-                    {batchesLoading || batchesError ? <RequestTableState colSpan={5} error={batchesError} loading={batchesLoading} onRetry={() => void mutateBatches()} /> : batches.length === 0 ? <TableRow><TableCell colSpan={5} className="h-32 text-center text-sm text-muted-foreground">{canProvision ? '还没有量产批次，点击“创建批次”开始准备设备凭证。' : '没有历史量产批次。'}</TableCell></TableRow> : batches.map((batch) => {
-                      const displayStatus = getBatchDisplayStatus(batch);
-                      const fullyAllocated = displayStatus === 'FULLY_ALLOCATED';
-                      return <TableRow key={batch.batchId} className="transition-colors hover:bg-muted/20">
-                        <TableCell><button type="button" className="text-left font-medium underline-offset-4 hover:underline" onClick={() => setManufacturingBatch(batch)} aria-label={`查看批次 ${batch.batchId}`}>批次 {maskId(batch.batchId)}</button><div className="mt-1 text-xs text-muted-foreground">{formatDateTime(batch.createTime)}</div></TableCell>
-                        <TableCell>{statusBadge(batchStatusLabel[displayStatus] ?? displayStatus, getBatchTone(displayStatus))}</TableCell>
-                        <TableCell><div className="font-medium tabular-nums">{formatNumber(batch.targetQuantity)}</div><div className="mt-1 text-xs text-muted-foreground">{fullyAllocated ? `已全部划拨 ${formatNumber(batch.allocatedQuantity)}` : `剩余可领取 ${formatNumber(batch.availableCount)}`}</div></TableCell>
-                        <TableCell className="text-sm text-muted-foreground">{formatDateTime(batch.expiresAt, '长期有效')}</TableCell>
-                        <TableCell className="text-right"><div className="flex flex-wrap justify-end gap-1.5"><Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => { setAllocateBatch(batch); setAllocationOpen(true); }} disabled={!manufacturingFlowEnabled || batch.availableCount === 0}><PackageCheck className="size-3.5" aria-hidden />{fullyAllocated ? '已全部领取' : '创建领取单'}</Button><Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={() => void openExportForBatch(batch)} disabled={!distributions.some((item) => item.batchId === batch.batchId)}><Eye className="size-3.5" aria-hidden />查看领取单</Button></div></TableCell>
+                    {batchesLoading || batchesError ? <RequestTableState colSpan={8} error={batchesError} loading={batchesLoading} onRetry={() => void mutateBatches()} /> : batches.length === 0 ? <TableRow><TableCell colSpan={8} className="h-32 text-center text-sm text-muted-foreground">{canProvision ? '还没有凭证订单，点击“创建订单”开始准备设备凭证。' : '没有历史凭证订单。'}</TableCell></TableRow> : batches.map((batch) => {
+                      const expired = batch.expiresAt != null && batch.expiresAt <= Date.now();
+                      const status = batch.status === 'EXHAUSTED' ? '已领完' : expired ? '已到期' : '可领取';
+                      return <TableRow key={batch.batchId}>
+                        <TableCell><code className="text-xs">{batch.batchId}</code></TableCell>
+                        <TableCell>{statusBadge(status, canClaimOrder(batch) ? 'success' : 'default')}</TableCell>
+                        <TableCell className="tabular-nums">{formatNumber(batch.targetQuantity)}</TableCell>
+                        <TableCell className="tabular-nums">{formatNumber(batch.allocatedQuantity)}</TableCell>
+                        <TableCell className="tabular-nums">{formatNumber(batch.availableCount)}</TableCell>
+                        <TableCell>{formatDateTime(batch.createTime)}</TableCell>
+                        <TableCell>{formatDateTime(batch.expiresAt, '长期有效')}</TableCell>
+                        <TableCell><div className="flex flex-wrap gap-1.5">
+                          <Button variant="outline" size="sm" onClick={() => setClaimOrderId(batch.batchId)} disabled={!canManageOrders || !canClaimOrder(batch)}><PackageCheck className="size-3.5" aria-hidden />创建领取单</Button>
+                          <Button variant="ghost" size="sm" onClick={() => openOrderDistributions(batch)}><Eye className="size-3.5" aria-hidden />查看领取单</Button>
+                        </div></TableCell>
                       </TableRow>;
                     })}
                   </TableBody>
                 </Table>
               </div>
+              {loadMoreOrders}
             </TabsContent>
 
             <TabsContent value="distributions" className="space-y-3">
-              {distributionDetail ? <DistributionDetailPanel key={distributionDetail.distributionId} distribution={distributionDetail} canManage={manufacturingFlowEnabled} onClose={() => setDistributionDetail(null)} onExport={setExportDistribution} onUpdated={refreshAll} /> : <>
-              <div className="flex flex-wrap items-center gap-2"><Label>来源批次</Label><Select value={distributionBatchFilter} onValueChange={(value) => setDistributionBatchFilter(value ?? 'ALL')}><SelectTrigger aria-label="筛选领取单来源批次" className="w-full sm:w-80"><SelectValue>{distributionBatchFilter === 'ALL' ? '全部批次' : distributionBatchFilter}</SelectValue></SelectTrigger><SelectContent><SelectItem value="ALL">全部批次</SelectItem>{batches.map((batch) => <SelectItem key={batch.batchId} value={batch.batchId}>{batch.batchId}</SelectItem>)}</SelectContent></Select></div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div><h2 className="text-sm font-semibold">领取单列表</h2><p className="text-xs text-muted-foreground">按产线或订单领取凭证，再导出交付。</p></div>
-                <Button type="button" size="sm" className="gap-1.5" onClick={() => { setAllocateBatch(null); setAllocationOpen(true); }} disabled={!manufacturingFlowEnabled || !batches.some((batch) => batch.availableCount > 0)}><Plus className="size-3.5" aria-hidden />创建领取单</Button>
+              {distributionDetail ? <DistributionDetailPanel key={distributionDetail.distributionId} distribution={distributionDetail} canManage={canManageOrders} onClose={() => setDistributionDetail(null)} onExport={setExportDistribution} onUpdated={mutateCredentials} /> : <>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="distribution-source-order">来源订单</Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select value={selectedOrder?.batchId ?? ''} onValueChange={(value) => setDistributionOrderId(value ?? '')}>
+                    <SelectTrigger id="distribution-source-order" aria-label="选择来源订单" className="w-full sm:w-80"><SelectValue placeholder="请选择订单" /></SelectTrigger>
+                    <SelectContent>{batches.map((order) => <SelectItem key={order.batchId} value={order.batchId}>{order.batchId}</SelectItem>)}</SelectContent>
+                  </Select>
+                  {loadMoreOrders}
+                  <Button className="ml-auto h-8!" onClick={() => selectedOrder && setClaimOrderId(selectedOrder.batchId)} disabled={!canManageOrders || !selectedOrder || !canClaimOrder(selectedOrder)}><Plus className="size-3.5" aria-hidden />创建领取单</Button>
+                </div>
               </div>
               <div className="overflow-hidden rounded-xl border">
                 <Table>
-                  <TableHeader><TableRow><TableHead>领取单</TableHead><TableHead>来源批次</TableHead><TableHead>数量</TableHead><TableHead>状态</TableHead><TableHead>领取时间</TableHead><TableHead>失效时间</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>领取单号</TableHead>
+                      <TableHead>领取请求号</TableHead>
+                      <TableHead>领取数量</TableHead>
+                      <TableHead>领取时间</TableHead>
+                      <TableHead>操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
                   <TableBody>
-                    {batchesLoading || distributionsLoading || batchesError || distributionsError ? <RequestTableState colSpan={7} error={batchesError || distributionsError} loading={batchesLoading || distributionsLoading} onRetry={() => void mutateDistributions()} /> : sortedDistributions.length === 0 ? <TableRow><TableCell colSpan={7} className="h-32 text-center text-sm text-muted-foreground">{canProvision ? '还没有领取单。点击“创建领取单”，选择批次和数量。' : '没有历史领取单。'}</TableCell></TableRow> : sortedDistributions.map((distribution) => <TableRow key={distribution.distributionId} className="transition-colors hover:bg-muted/20">
-                      <TableCell><button type="button" className="text-left font-medium underline-offset-4 hover:underline" onClick={() => void openDistributionDetail(distribution)}>{distribution.distributionId}</button><div className="mt-1 text-xs text-muted-foreground">{distribution.distributionRequestId}</div></TableCell>
-                      <TableCell><code className="font-mono text-xs">{distribution.batchId}</code></TableCell>
-                      <TableCell><span className="font-medium tabular-nums">{formatNumber(distribution.allocatedQuantity)}</span><span className="text-xs text-muted-foreground"> / {formatNumber(distribution.requestedQuantity)}</span></TableCell>
-                      <TableCell>{statusBadge(distributionStatusLabel[distribution.status] ?? distribution.status, getDistributionTone(distribution.status))}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{distribution.frozenAt ? formatDateTime(distribution.frozenAt, '长期有效') : '尚未领取'}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{formatDateTime(distribution.expiresAt, '长期有效')}</TableCell>
-                      <TableCell><div className="flex justify-end gap-1.5"><Button type="button" variant="ghost" size="sm" onClick={() => void openDistributionDetail(distribution)}>查看成员</Button>{distribution.status === 'FROZEN' && manufacturingFlowEnabled ? <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setExportDistribution(distribution)}><CloudDownload className="size-3.5" aria-hidden />导出</Button> : null}</div></TableCell>
+                    {batchesLoading || distributionsLoading || batchesError || distributionsError ? <RequestTableState colSpan={5} error={batchesError || distributionsError} loading={batchesLoading || distributionsLoading} onRetry={() => void (batchesError ? mutateBatches() : mutateDistributions())} /> : sortedDistributions.length === 0 ? <TableRow><TableCell colSpan={5} className="h-32 text-center text-sm text-muted-foreground">{selectedOrder ? '这笔订单还没有领取记录。' : '请先创建凭证订单。'}</TableCell></TableRow> : sortedDistributions.map((distribution) => <TableRow key={distribution.distributionId} className="transition-colors hover:bg-muted/20">
+                      <TableCell><button type="button" className="text-left font-medium underline-offset-4 hover:underline" onClick={() => void openDistributionDetail(distribution)}>{distribution.distributionId}</button></TableCell>
+                      <TableCell>{distribution.distributionRequestId}</TableCell>
+                      <TableCell>{formatNumber(distribution.requestedQuantity)}</TableCell>
+                      <TableCell>{formatDateTime(distribution.createTime)}</TableCell>
+                      <TableCell><div className="flex gap-1.5"><Button type="button" variant="ghost" size="sm" onClick={() => void openDistributionDetail(distribution)}>查看凭证</Button>{canManageOrders ? <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setExportDistribution(distribution)}><CloudDownload className="size-3.5" aria-hidden />导出</Button> : null}</div></TableCell>
                     </TableRow>)}
                   </TableBody>
                 </Table>
@@ -1524,65 +1263,47 @@ const ProductCredentialsPage = () => {
               </>}
             </TabsContent>
 
-            <TabsContent value="credentials" className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">设备凭证摘要</h2><p className="text-xs text-muted-foreground">管理设备凭证的访问状态；已激活设备可发起轮换。</p></div>{supportsDeviceSecret ? <Button type="button" size="sm" className="gap-1.5" onClick={() => setIssueCredentialKind('DEVICE_SECRET')} disabled={!manufacturingFlowEnabled}><Plus className="size-3.5" aria-hidden />手动签发</Button> : null}</div>
-              <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); setCredentialSearch({ field: credentialSearchField, value: credentialSearchText.trim() }); }}>
-                <div className="flex w-36 flex-col gap-1.5"><Label>查询字段</Label><Select value={credentialSearchField} onValueChange={(value) => { setCredentialSearchField(value ?? 'hardwareUuid'); setCredentialSearchText(''); setCredentialSearch({ field: value ?? 'hardwareUuid', value: '' }); }}><SelectTrigger aria-label="凭证查询字段"><SelectValue>{credentialSearchLabels[credentialSearchField]}</SelectValue></SelectTrigger><SelectContent>{Object.entries(credentialSearchLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
-                <div className="flex min-w-56 flex-1 flex-col gap-1.5"><Label htmlFor="device-credential-search">{credentialSearchLabels[credentialSearchField]}</Label><Input id="device-credential-search" value={credentialSearchText} onChange={(event) => setCredentialSearchText(event.target.value)} placeholder={`输入完整${credentialSearchLabels[credentialSearchField]}，精确查询`} /></div>
-                <div className="flex w-36 flex-col gap-1.5"><Label>凭证状态</Label><Select value={credentialStatusFilter} onValueChange={(value) => setCredentialStatusFilter(value ?? 'ALL')}><SelectTrigger aria-label="筛选凭证状态"><SelectValue>{credentialStatusFilter === 'ALL' ? '全部状态' : credentialStatusLabel[credentialStatusFilter]}</SelectValue></SelectTrigger><SelectContent><SelectItem value="ALL">全部状态</SelectItem>{Object.entries(credentialStatusLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
-                <div className="flex w-36 flex-col gap-1.5"><Label>访问状态</Label><Select value={credentialAccessFilter} onValueChange={(value) => setCredentialAccessFilter(value ?? 'ALL')}><SelectTrigger aria-label="筛选访问状态"><SelectValue>{credentialAccessFilter === 'ALL' ? '全部状态' : credentialAccessFilter === 'ENABLED' ? '未冻结' : '已冻结'}</SelectValue></SelectTrigger><SelectContent><SelectItem value="ALL">全部状态</SelectItem><SelectItem value="ENABLED">未冻结</SelectItem><SelectItem value="FROZEN">已冻结</SelectItem></SelectContent></Select></div>
-                <Button type="submit" variant="outline" className="h-8!">查询</Button>
-                {(credentialsFiltered || credentialSearchText) && <Button type="button" variant="ghost" className="h-8!" onClick={() => { setCredentialSearchText(''); setCredentialSearch({ field: credentialSearchField, value: '' }); setCredentialStatusFilter('ALL'); setCredentialAccessFilter('ALL'); }}>重置</Button>}
-              </form>
-              {supportsProductSecret && product.bootstrapMode === 'OPEN' && !credentialsFiltered && !deviceCredentialsLoading && !deviceCredentialError && queriedDeviceCredentials.length === 0 ? (
-                <div className="rounded-xl border border-dashed px-6 py-10 text-center" role="status">
-                  <p className="text-sm font-medium">暂无设备凭证</p>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    {canProvision ? '设备完成动态注册后，系统会自动生成凭证，无需手动创建。' : '当前产品没有历史设备凭证。'}
-                  </p>
-                </div>
-              ) : <div className="overflow-hidden rounded-xl border">
-                <Table>
-                  <TableHeader><TableRow><TableHead>设备身份</TableHead><TableHead>凭证版本</TableHead><TableHead>状态</TableHead><TableHead>凭证族</TableHead><TableHead>更新时间</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
-                  <TableBody>{deviceCredentialsLoading || (deviceCredentialError && queriedDeviceCredentials.length === 0) ? <RequestTableState colSpan={6} error={deviceCredentialError} loading={deviceCredentialsLoading} onRetry={() => void mutateCredentials()} /> : queriedDeviceCredentials.length === 0 ? <TableRow><TableCell colSpan={6} className="h-32 text-center text-sm text-muted-foreground">{credentialsFiltered ? '没有符合条件的设备凭证，请调整查询条件。' : '还没有设备级凭证摘要。'}</TableCell></TableRow> : queriedDeviceCredentials.map((credential) => <TableRow key={credential.credentialId} className="transition-colors hover:bg-muted/20">
-                    <TableCell><div className="font-medium">{credential.deviceId || '未绑定设备'}</div><div className="mt-1 font-mono text-xs text-muted-foreground">{credential.hardwareUuid || '—'}</div></TableCell>
-                    <TableCell><span className="font-mono text-xs">v{credential.versionNo}</span><div className="mt-1 text-xs text-muted-foreground">{credential.credentialId}</div></TableCell>
-                    <TableCell><div className="flex flex-wrap gap-1.5">{statusBadge(credentialStatusLabel[credential.credentialStatus] ?? credential.credentialStatus, getCredentialTone(credential.credentialStatus))}{credential.credentialStatus !== 'REVOKED' && credential.credentialStatus !== 'EXPIRED' && statusBadge(credential.accessState === 'ENABLED' ? '未冻结' : accessStateLabel[credential.accessState] ?? credential.accessState, credential.accessState === 'ENABLED' ? 'default' : 'warning')}</div></TableCell>
-                    <TableCell><code className="font-mono text-xs text-muted-foreground">{credential.credentialFamilyId}</code></TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{formatDateTime(credential.updateTime, '长期有效')}</TableCell>
-                    <TableCell><div className="flex justify-end gap-1.5"><Button type="button" variant="ghost" size="sm" onClick={() => canProvision && setRotationCredential(credential)} disabled={!canProvision || credential.credentialStatus !== 'ACTIVE' || !credential.deviceId} title={!credential.deviceId ? '设备激活并绑定后才能轮换' : undefined}><RotateCcw className="size-3.5" aria-hidden />轮换</Button>{canProvision && credential.credentialStatus !== 'REVOKED' ? <Button type="button" variant="ghost" size="sm" className={credential.accessState === 'ENABLED' ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'} onClick={() => setPendingCredentialAction({ credential, action: credential.accessState === 'ENABLED' ? 'FREEZE' : 'UNFREEZE' })}>{credential.accessState === 'ENABLED' ? '冻结' : '解冻'}</Button> : null}<Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setPendingCredentialAction({ credential, action: 'REVOKE' })} disabled={!canProvision || credential.credentialStatus === 'REVOKED'}>吊销</Button></div></TableCell>
-                  </TableRow>)}</TableBody>
-                </Table>
-              </div>}
-              {deviceCredentialError && queriedDeviceCredentials.length > 0 && <ApiErrorAlert message="加载或刷新凭证失败，已保留当前列表。" onRetry={() => void mutateDeviceCredentials()} />}
-              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span aria-live="polite">{deviceCredentialsLoading ? '正在加载凭证…' : `已显示 ${formatNumber(queriedDeviceCredentials.length)} 项${credentialsFiltered ? '（筛选结果）' : ''}`}</span>{deviceCredentialsHasMore && <Button variant="outline" size="sm" disabled={deviceCredentialsValidating} onClick={() => void setDeviceCredentialPageCount(deviceCredentialPageCount + 1)}>{deviceCredentialsValidating ? '加载中…' : '加载更多'}</Button>}</div>
-            </TabsContent>
+            {supportsProductSecret && <TabsContent value="credentials">
+              <DeviceCredentialList list={deviceList} canManage={canProvision} onUpdated={mutateCredentialOverview}
+                emptyMessage={product.bootstrapMode === 'OPEN' ? '设备完成动态注册后会显示在这里。' : '暂无设备凭证。'} />
+            </TabsContent>}
 
             <TabsContent value="exports" className="space-y-3">
-              <div><h2 className="text-sm font-semibold">导出任务</h2><p className="text-xs text-muted-foreground">导出完成后可下载 Excel 或 JSON 文件。</p></div>
+              <h2 className="text-sm font-semibold">导出任务</h2>
               <div className="overflow-hidden rounded-xl border">
                 <Table>
-                  <TableHeader><TableRow><TableHead>任务</TableHead><TableHead>集合</TableHead><TableHead>格式</TableHead><TableHead>结果</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
-                  <TableBody>{exportsLoading || exportsError ? <RequestTableState colSpan={5} error={exportsError} loading={exportsLoading} onRetry={() => void mutateExports()} /> : exports.length === 0 ? <TableRow><TableCell colSpan={5} className="h-32 text-center text-sm text-muted-foreground">还没有导出记录。请先从领取单中创建导出任务。</TableCell></TableRow> : exports.map((task) => {
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>任务号</TableHead>
+                      <TableHead>创建时间</TableHead>
+                      <TableHead>领取单号</TableHead>
+                      <TableHead>预计导出数量</TableHead>
+                      <TableHead>格式</TableHead>
+                      <TableHead>结果</TableHead>
+                      <TableHead>操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>{exportsLoading || exportsError ? <RequestTableState colSpan={7} error={exportsError} loading={exportsLoading} onRetry={() => void mutateExports()} /> : exports.length === 0 ? <TableRow><TableCell colSpan={7} className="h-32 text-center text-muted-foreground text-sm">还没有导出记录。请先从领取单中创建导出任务。</TableCell></TableRow> : exports.map((task) => {
                     const completed = ['SUCCEEDED', 'PARTIALLY_SUCCEEDED'].includes(task.status);
                     const skippedCount = completed ? Math.max(0, task.expectedCount - task.successCount) : 0;
                     const emptyFile = completed && task.successCount === 0;
                     const expired = task.retentionUntil != null && task.retentionUntil <= Math.max(exportClock, Date.now());
-                    const downloadDisabled = !manufacturingFlowEnabled || task.retentionUntil == null || expired || exportDownloadPending != null;
+                    const downloadDisabled = !canManageOrders || task.retentionUntil == null || expired || exportDownloadPending != null;
                     return <TableRow key={task.exportId} className="transition-colors hover:bg-muted/20">
-                      <TableCell><div className="font-medium">{task.exportId}</div><div className="mt-1 text-xs text-muted-foreground">{formatDateTime(task.createTime, '长期有效')}</div></TableCell>
-                      <TableCell><div className="font-mono text-xs">{task.distributionId}</div><div className="mt-1 text-xs text-muted-foreground">{formatNumber(task.expectedCount)} 台</div></TableCell>
+                      <TableCell className="font-medium">{task.exportId}</TableCell>
+                      <TableCell>{formatDateTime(task.createTime)}</TableCell>
+                      <TableCell className="font-mono text-xs">{task.distributionId}</TableCell>
+                      <TableCell className="tabular-nums">{formatNumber(task.expectedCount)}</TableCell>
                       <TableCell><Badge variant="outline">{task.format}</Badge></TableCell>
                       <TableCell>
-                        {statusBadge(emptyFile ? '已完成 · 无凭证数据' : exportStatusLabel[task.status] ?? task.status, getExportTone(task.status))}
-                        {completed ? <>
-                          <div className="mt-1 text-xs text-muted-foreground">成功 {formatNumber(task.successCount)} 项 · 跳过 {formatNumber(skippedCount)} 项</div>
-                          {emptyFile && <div className="mt-1 text-xs text-muted-foreground">{task.format === 'EXCEL' ? '凭证文件仅含表头，无设备凭证数据。' : '凭证文件为空数组，无设备凭证数据。'}</div>}
-                          {skippedCount > 0 && task.skipReportObjectKey && <div className="mt-1 text-xs text-muted-foreground">具体原因见未导出明细 {task.format === 'EXCEL' ? 'Excel' : 'JSON'}。</div>}
-                        </> : task.status === 'FAILED' ? <div className="mt-1 text-xs text-destructive">导出未完成{task.failureCode ? `（原因码：${task.failureCode}）` : ''}，请重新创建导出任务。</div> : null}
+                        <div className="flex items-center gap-2 whitespace-nowrap">
+                          {statusBadge(emptyFile ? '已完成 · 无凭证数据' : exportStatusLabel[task.status] ?? task.status, getExportTone(task.status))}
+                          {completed && <span className="text-xs text-muted-foreground">成功 {formatNumber(task.successCount)} 项 · 跳过 {formatNumber(skippedCount)} 项</span>}
+                          {(skippedCount > 0 || task.status === 'FAILED') && <ExportReasons task={task} canReadReport={canManageOrders} />}
+                        </div>
                       </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex flex-wrap justify-end gap-2">
+                      <TableCell>
+                        <div className="flex flex-wrap gap-2">
                           <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => void downloadExport(task)} disabled={!completed || downloadDisabled}>
                             {exportDownloadPending === `${task.exportId}:credentials` ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <CloudDownload className="size-3.5" aria-hidden />}
                             {emptyFile ? '下载空凭证文件' : '下载凭证'}
@@ -1601,23 +1322,22 @@ const ProductCredentialsPage = () => {
             </TabsContent>
 
             <TabsContent value="pre-registrations" className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">预注册名单</h2><p className="text-xs text-muted-foreground">{preRegistrationMode ? '先登记硬件身份，设备首次绑定时再签发 Device Secret。' : '当前产品未启用预注册模式。'}</p></div><Button type="button" size="sm" className="gap-1.5" onClick={() => setPreRegistrationDialogOpen(true)} disabled={!canImportPreRegistrations}><Upload className="size-3.5" aria-hidden />添加 UUID</Button></div>
+              <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">预注册名单</h2><Button type="button" size="sm" className="gap-1.5" onClick={() => setPreRegistrationDialogOpen(true)} disabled={!canImportPreRegistrations}><Upload className="size-3.5" aria-hidden />添加 UUID</Button></div>
               <div className="overflow-hidden rounded-xl border">
                 <Table>
-                  <TableHeader><TableRow><TableHead>UUID</TableHead><TableHead>状态</TableHead><TableHead>有效期</TableHead><TableHead>备注</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+                  <TableHeader><TableRow><TableHead>UUID</TableHead><TableHead>状态</TableHead><TableHead>有效期</TableHead><TableHead>备注</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
                   <TableBody>{preRegistrationsLoading || preRegistrationsError ? <RequestTableState colSpan={5} error={preRegistrationsError} loading={preRegistrationsLoading} onRetry={() => void mutatePreRegistrations()} /> : preRegistrations.length === 0 ? <TableRow><TableCell colSpan={5} className="h-32 text-center text-sm text-muted-foreground">还没有预注册设备。添加 UUID 后，名单内设备才可首次注册。</TableCell></TableRow> : preRegistrations.map((item) => <TableRow key={item.preRegistrationId} className="transition-colors hover:bg-muted/20">
                     <TableCell><code className="font-mono text-xs">{item.hardwareUuid}</code><div className="mt-1 text-xs text-muted-foreground">代次 {item.registrationGeneration}</div></TableCell>
                     <TableCell>{statusBadge(preRegistrationStatusLabel[item.status] ?? item.status, getPreRegistrationTone(item.status))}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{formatDateTime(item.expiresAt, '长期有效')}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{item.note || '—'}</TableCell>
-                    <TableCell className="text-right"><Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setPendingRemoval(item)} disabled={!canImportPreRegistrations || item.status !== 'PENDING'}>移除</Button></TableCell>
+                    <TableCell><Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setPendingRemoval(item)} disabled={!canImportPreRegistrations || item.status !== 'PENDING'}>移除</Button></TableCell>
                   </TableRow>)}</TableBody>
                 </Table>
               </div>
             </TabsContent>
 
             <TabsContent value="rotations" className="space-y-3">
-              <div><h2 className="text-sm font-semibold">Device Secret 轮换</h2><p className="text-xs text-muted-foreground">轮换先签发候选版本，再等待设备领取和切换；旧版本会在宽限期后退役。</p></div>
               <div className="overflow-hidden rounded-xl border">
                 <Table>
                   <TableHeader><TableRow><TableHead>设备</TableHead><TableHead>任务状态</TableHead><TableHead>当前 / 候选版本</TableHead><TableHead>领取截止</TableHead><TableHead>安全模式</TableHead></TableRow></TableHeader>
@@ -1636,14 +1356,16 @@ const ProductCredentialsPage = () => {
         </div>
       </ProjectWorkspaceShell>
 
-      <CreateBatchDialog open={batchDialogOpen && manufacturingFlowEnabled} onOpenChange={setBatchDialogOpen} productId={productId} onCreated={async () => { setActiveTab('batches'); await Promise.all([mutateBatches(), mutateCredentials()]); }} />
-      <ManufacturingBatchDetailDialog canManage={canProvision} batch={manufacturingBatch} onOpenChange={(open) => { if (!open) setManufacturingBatch(null); }} onBatchUpdated={mutateBatches} />
-      <AllocateDialog open={allocationOpen && manufacturingFlowEnabled} batch={allocateBatch} batches={batches} onOpenChange={setAllocationOpen} onCreated={async () => { setDistributionBatchFilter('ALL'); setActiveTab('distributions'); await Promise.all([mutateBatches(), mutateDistributions()]); }} />
-      <ExportDialog distribution={manufacturingFlowEnabled ? exportDistribution : null} onOpenChange={(open) => { if (!open) setExportDistribution(null); }} onCreated={async () => { setActiveTab('exports'); await mutateExports(); }} />
+      {batchDialogOpen && canManageOrders && <CreateOrderDialog onOpenChange={setBatchDialogOpen} productId={productId} onCreated={async () => { setActiveTab('batches'); await mutateBatches(); }} />}
+      {canManageOrders && claimOrder && <CreateDistributionDialog key={claimOrder.batchId} batch={claimOrder} onOpenChange={(open) => { if (!open) setClaimOrderId(''); }} onCreated={async (distribution) => {
+        setDistributionOrderId(distribution.batchId);
+        setDistributionDetail(distribution);
+        setActiveTab('distributions');
+        await Promise.all([mutateBatches(), mutateCredentials(), mutateCache(orderDistributionsKey(distribution.batchId))]);
+      }} />}
+      <ExportDialog distribution={canManageOrders ? exportDistribution : null} onOpenChange={(open) => { if (!open) setExportDistribution(null); }} onCreated={async () => { setActiveTab('exports'); await mutateExports(); }} />
       <PreRegistrationDialog open={preRegistrationDialogOpen && canImportPreRegistrations} onOpenChange={setPreRegistrationDialogOpen} productId={productId} onCreated={mutatePreRegistrations} />
       <IssueCredentialDialog open={canProvision && issueCredentialKind != null} kind={issueCredentialKind ?? 'PRODUCT_SECRET'} productId={productId} onOpenChange={(open) => { if (!open) setIssueCredentialKind(null); }} onDelivered={(next) => { setDelivery(next); void mutateCredentials(); }} />
-      <CredentialActionDialog target={canProvision ? pendingCredentialAction : null} onOpenChange={(open) => { if (!open) setPendingCredentialAction(null); }} onCompleted={mutateCredentials} />
-      <CreateRotationDialog credential={canProvision ? rotationCredential : null} onOpenChange={(open) => { if (!open) setRotationCredential(null); }} onCreated={mutateRotations} />
       <ResetProductSecretDialog credential={canProvision ? resetCredential : null} onOpenChange={(open) => { if (!open) setResetCredential(null); }} onDelivered={async (next) => { setDelivery(next); await mutateCredentials(); }} />
       <OneTimeSecretDialog delivery={delivery} onOpenChange={(open) => { if (!open) setDelivery(null); }} />
 
@@ -1655,6 +1377,6 @@ const ProductCredentialsPage = () => {
       </AlertDialog>
     </StyleAwareWrapper>
   );
-};
+}
 
 export default ProductCredentialsPage;

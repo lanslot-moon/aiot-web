@@ -291,7 +291,8 @@ export interface CredentialSummaryView {
   kind: CredentialKind;
   credentialStatus: CredentialStatus;
   accessState: CredentialAccessState;
-  fingerprint: string;
+  distributionId: string | null;
+  isDeleted: boolean;
   validFrom: number;
   expiresAt: number | null;
   graceUntil: number | null;
@@ -300,62 +301,25 @@ export interface CredentialSummaryView {
   securityVersion: number;
 }
 
-export type ManufacturingBatchStatus =
-  | 'ISSUING'
-  | 'AVAILABLE'
-  | 'PARTIALLY_AVAILABLE'
-  | 'EXPIRED';
-
-export interface CredentialManufacturingBatchView {
+export interface CredentialOrderView {
   grantId: string;
   batchId: string;
   productId: string;
-  status: ManufacturingBatchStatus;
+  status: 'AVAILABLE' | 'EXHAUSTED';
   targetQuantity: number;
   availableCount: number;
-  expiredCount: number;
-  voidCount: number;
   expiresAt: number | null;
   allocatedQuantity: number;
   createTime: number;
   updateTime: number;
 }
-
-export type ManufacturingItemStatus = 'AVAILABLE' | 'BOUND' | 'EXPIRED' | 'REVOKED' | 'VOID';
-
-export interface CredentialManufacturingItemView {
-  itemId: string;
-  batchId: string;
-  productId: string;
-  hardwareUuid: string;
-  credentialFamilyId: string;
-  credentialId: string;
-  credentialVersion: number;
-  boundDeviceId: string | null;
-  status: ManufacturingItemStatus;
-  expiresAt: number | null;
-  distributionId: string | null;
-  allocatedAt: number | null;
-  boundAt: number | null;
-  version: number;
-  createTime: number;
-  updateTime: number;
-}
-
-export type CredentialDistributionStatus = 'CREATING' | 'FROZEN' | 'CANCELLED' | 'EXPIRED';
 
 export interface CredentialDistributionView {
   distributionId: string;
   productId: string;
   batchId: string;
-  requestReference: string;
+  distributionRequestId: string;
   requestedQuantity: number;
-  allocatedQuantity: number;
-  allocationHash: string;
-  status: CredentialDistributionStatus;
-  frozenAt: number | null;
-  expiresAt: number | null;
-  version: number;
   createTime: number;
   updateTime: number;
 }

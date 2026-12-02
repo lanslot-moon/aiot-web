@@ -10,8 +10,7 @@ import {
   type CredentialKind,
   type CredentialDistributionView,
   type CredentialExportTaskView,
-  type CredentialManufacturingBatchView,
-  type CredentialManufacturingItemView,
+  type CredentialOrderView,
   type CredentialPreRegistrationView,
   type CredentialRotationTaskView,
   type CredentialSecretDeliveryView,
@@ -1729,7 +1728,8 @@ const seedCredentials: CredentialRecord[] = [
     kind: 'PRODUCT_SECRET',
     credentialStatus: 'ACTIVE',
     accessState: 'ENABLED',
-    fingerprint: 'sha256:9d2a…7c41',
+    distributionId: null,
+    isDeleted: false,
     validFrom: Date.UTC(2026, 7, 12, 11, 0, 0),
     expiresAt: null,
     graceUntil: null,
@@ -1748,7 +1748,8 @@ const seedCredentials: CredentialRecord[] = [
     kind: 'DEVICE_SECRET',
     credentialStatus: 'ACTIVE',
     accessState: 'ENABLED',
-    fingerprint: 'sha256:2b77…19c0',
+    distributionId: null,
+    isDeleted: false,
     validFrom: Date.UTC(2026, 7, 19, 9, 30, 0),
     expiresAt: null,
     graceUntil: null,
@@ -1767,7 +1768,8 @@ const seedCredentials: CredentialRecord[] = [
     kind: 'DEVICE_SECRET',
     credentialStatus: 'RETIRING',
     accessState: 'ENABLED',
-    fingerprint: 'sha256:7e12…0a2f',
+    distributionId: null,
+    isDeleted: false,
     validFrom: Date.UTC(2026, 7, 18, 14, 0, 0),
     expiresAt: null,
     graceUntil: Date.UTC(2026, 7, 24, 14, 0, 0),
@@ -1786,7 +1788,8 @@ const seedCredentials: CredentialRecord[] = [
     kind: 'DEVICE_SECRET',
     credentialStatus: 'ACTIVE',
     accessState: 'ENABLED',
-    fingerprint: 'sha256:4a81…d2e6',
+    distributionId: null,
+    isDeleted: false,
     validFrom: Date.UTC(2026, 7, 21, 8, 0, 0),
     expiresAt: null,
     graceUntil: null,
@@ -1797,30 +1800,26 @@ const seedCredentials: CredentialRecord[] = [
   },
 ];
 
-const seedManufacturingBatches: CredentialManufacturingBatchView[] = [
+const seedCredentialOrders: CredentialOrderView[] = [
   {
-    grantId: 'grant_gateway_aug_first',
-    batchId: 'batch_gateway_20260819_01',
-    productId: 'prod_gateway_01',
-    status: 'PARTIALLY_AVAILABLE',
+    grantId: 'grant_thermostat_aug_first',
+    batchId: 'batch_thermostat_20260819_01',
+    productId: 'prod_thermostat_01',
+    status: 'AVAILABLE',
     targetQuantity: 500,
-    availableCount: 238,
-    expiredCount: 7,
-    voidCount: 0,
+    availableCount: 498,
     expiresAt: null,
-    allocatedQuantity: 245,
+    allocatedQuantity: 2,
     createTime: Date.UTC(2026, 7, 19, 9, 0, 0),
     updateTime: Date.UTC(2026, 7, 22, 15, 20, 0),
   },
   {
-    grantId: 'grant_gateway_aug_test',
-    batchId: 'batch_gateway_20260822_test',
-    productId: 'prod_gateway_01',
+    grantId: 'grant_thermostat_aug_test',
+    batchId: 'batch_thermostat_20260822_test',
+    productId: 'prod_thermostat_01',
     status: 'AVAILABLE',
     targetQuantity: 50,
     availableCount: 50,
-    expiredCount: 0,
-    voidCount: 0,
     expiresAt: Date.UTC(2026, 8, 22, 23, 59, 59),
     allocatedQuantity: 0,
     createTime: Date.UTC(2026, 7, 22, 16, 0, 0),
@@ -1828,76 +1827,13 @@ const seedManufacturingBatches: CredentialManufacturingBatchView[] = [
   },
 ];
 
-const seedManufacturingItems: CredentialManufacturingItemView[] = [
-  {
-    itemId: 'item_gateway_0001',
-    batchId: 'batch_gateway_20260819_01',
-    productId: 'prod_gateway_01',
-    hardwareUuid: 'GW-HW-202608-0001',
-    credentialFamilyId: 'family_gateway_device_001',
-    credentialId: 'cred_gateway_device_001',
-    credentialVersion: 1,
-    boundDeviceId: 'gateway-0001',
-    status: 'BOUND',
-    expiresAt: null,
-    distributionId: 'distribution_gateway_aug_01',
-    allocatedAt: Date.UTC(2026, 7, 19, 10, 0, 0),
-    boundAt: Date.UTC(2026, 7, 20, 9, 0, 0),
-    version: 1,
-    createTime: Date.UTC(2026, 7, 19, 9, 0, 0),
-    updateTime: Date.UTC(2026, 7, 20, 9, 0, 0),
-  },
-  {
-    itemId: 'item_gateway_0002',
-    batchId: 'batch_gateway_20260819_01',
-    productId: 'prod_gateway_01',
-    hardwareUuid: 'GW-HW-202608-0002',
-    credentialFamilyId: 'family_gateway_device_002',
-    credentialId: 'cred_gateway_device_002',
-    credentialVersion: 1,
-    boundDeviceId: 'gateway-0002',
-    status: 'BOUND',
-    expiresAt: null,
-    distributionId: 'distribution_gateway_aug_01',
-    allocatedAt: Date.UTC(2026, 7, 19, 10, 0, 0),
-    boundAt: Date.UTC(2026, 7, 20, 11, 0, 0),
-    version: 1,
-    createTime: Date.UTC(2026, 7, 19, 9, 0, 0),
-    updateTime: Date.UTC(2026, 7, 20, 11, 0, 0),
-  },
-  {
-    itemId: 'item_gateway_0003',
-    batchId: 'batch_gateway_20260819_01',
-    productId: 'prod_gateway_01',
-    hardwareUuid: 'GW-HW-202608-0003',
-    credentialFamilyId: 'family_gateway_device_003',
-    credentialId: 'cred_gateway_device_003',
-    credentialVersion: 1,
-    boundDeviceId: null,
-    status: 'AVAILABLE',
-    expiresAt: null,
-    distributionId: null,
-    allocatedAt: null,
-    boundAt: null,
-    version: 1,
-    createTime: Date.UTC(2026, 7, 21, 8, 0, 0),
-    updateTime: Date.UTC(2026, 7, 21, 8, 0, 0),
-  },
-];
-
 const seedCredentialDistributions: CredentialDistributionView[] = [
   {
-    distributionId: 'distribution_gateway_aug_01',
-    productId: 'prod_gateway_01',
-    batchId: 'batch_gateway_20260819_01',
-    requestReference: 'smart-home-aug-gateway-01',
-    requestedQuantity: 245,
-    allocatedQuantity: 245,
-    allocationHash: 'sha256:allocation-gateway-245',
-    status: 'FROZEN',
-    frozenAt: Date.UTC(2026, 7, 19, 10, 0, 0),
-    expiresAt: null,
-    version: 1,
+    distributionId: 'distribution_thermostat_aug_01',
+    productId: 'prod_thermostat_01',
+    batchId: 'batch_thermostat_20260819_01',
+    distributionRequestId: 'smart-home-aug-thermostat-01',
+    requestedQuantity: 2,
     createTime: Date.UTC(2026, 7, 19, 10, 0, 0),
     updateTime: Date.UTC(2026, 7, 19, 10, 0, 0),
   },
@@ -1905,14 +1841,14 @@ const seedCredentialDistributions: CredentialDistributionView[] = [
 
 const seedCredentialExports: CredentialExportTaskView[] = [
   {
-    exportId: 'export_gateway_aug_01',
-    batchId: 'batch_gateway_20260819_01',
-    distributionId: 'distribution_gateway_aug_01',
-    productId: 'prod_gateway_01',
+    exportId: 'export_thermostat_aug_01',
+    batchId: 'batch_thermostat_20260819_01',
+    distributionId: 'distribution_thermostat_aug_01',
+    productId: 'prod_thermostat_01',
     format: 'EXCEL',
     status: 'SUCCEEDED',
-    expectedCount: 245,
-    successCount: 245,
+    expectedCount: 2,
+    successCount: 2,
     skipReportObjectKey: null,
     retentionUntil: Date.UTC(2026, 7, 19, 10, 31, 0),
     failureCode: null,
@@ -1995,13 +1931,15 @@ let parserProfileVersions: ParserProfileVersionRecord[] = [
   ...seedParserProfileVersions,
   ...additionalSeedParserProfileVersions,
 ];
-let credentials: CredentialRecord[] = [...seedCredentials];
-const manufacturingBatches: CredentialManufacturingBatchView[] = [...seedManufacturingBatches];
-let manufacturingItems: CredentialManufacturingItemView[] = [...seedManufacturingItems];
+const credentials: CredentialRecord[] = [
+  ...seedCredentials,
+  ...issuePickupCredentials(seedCredentialDistributions[0], seedCredentialOrders[0].expiresAt),
+];
+const credentialOrders: CredentialOrderView[] = [...seedCredentialOrders];
+const ordersByRequestId = new Map<string, CredentialOrderView>();
 const credentialDistributions: CredentialDistributionView[] = [...seedCredentialDistributions];
 const credentialExports: CredentialExportTaskView[] = [...seedCredentialExports];
 const preRegistrations: CredentialPreRegistrationView[] = [...seedPreRegistrations];
-const credentialExportSnapshots = new Map<string, string[]>();
 const credentialRotations: CredentialRotationTaskView[] = [...seedCredentialRotations];
 const categories: CategoryView[] = [...seedCategories];
 const modelDrafts = new Map<string, ModelDraftView & { version: number | null }>();
@@ -2228,28 +2166,18 @@ function credentialProductSupportsDeviceSecret(product: ProductRecord | undefine
   return product?.authMode === 'DEVICE_SECRET';
 }
 
-function credentialProductUsesPreRegistration(product: ProductRecord | undefined) {
-  return product?.bootstrapMode === 'STRICT';
-}
-
-function pendingPreRegistrationsForProduct(productId: string) {
-  const timestamp = Date.now();
-  return preRegistrations.filter(
-    (item) => item.productId === productId
-      && item.status === 'PENDING'
-      && item.expiresAt > timestamp
-      && !credentials.some(
-        (credential) => credential.productId === productId
-          && credential.kind === 'DEVICE_SECRET'
-          && credential.hardwareUuid === item.hardwareUuid
-          && ['ACTIVE', 'RETIRING'].includes(credential.credentialStatus),
-      )
-      && !manufacturingItems.some(
-        (manufacturingItem) => manufacturingItem.productId === productId
-          && manufacturingItem.hardwareUuid === item.hardwareUuid
-          && !['VOID', 'EXPIRED', 'REVOKED'].includes(manufacturingItem.status),
-      ),
-  );
+function issuePickupCredentials(distribution: CredentialDistributionView, expiresAt: number | null): CredentialRecord[] {
+  const { distributionId, productId, requestedQuantity, createTime } = distribution;
+  return Array.from({ length: requestedQuantity }, (_, index) => {
+    const suffix = `${distributionId}_${index + 1}`;
+    return {
+      credentialId: `cred_${suffix}`, credentialFamilyId: `family_${suffix}`, versionNo: 1,
+      distributionId, productId, hardwareUuid: `HW-${suffix}`, deviceId: null, isDeleted: false,
+      kind: 'DEVICE_SECRET', credentialStatus: 'ACTIVE', accessState: 'ENABLED',
+      validFrom: createTime, expiresAt, graceUntil: null, createTime, updateTime: createTime,
+      securityVersion: 1, secret: newId('ds_demo'),
+    };
+  });
 }
 
 function credentialCursorPage<T extends object>(
@@ -2508,6 +2436,11 @@ export const OpenPlatformHandlers = [
     const pageSize = Math.min(Math.max(Number(url.searchParams.get('pageSize') ?? url.searchParams.get('limit') ?? 20), 1), 100);
     const cursor = url.searchParams.get('cursor');
     const filtered = credentials
+      .filter((credential) => !credential.isDeleted)
+      .filter((credential) => (['hardwareUuid', 'deviceId', 'credentialFamilyId'] as const).every((field) => {
+        const value = url.searchParams.get(field);
+        return !value || credential[field] === value;
+      }))
       .filter((credential) => !productId || credential.productId === productId)
       .filter((credential) => !kind || credential.kind === kind)
       .filter((credential) => !credentialStatus || credential.credentialStatus === credentialStatus)
@@ -2559,7 +2492,8 @@ export const OpenPlatformHandlers = [
         kind: body.kind,
         credentialStatus: 'ACTIVE',
         accessState: 'ENABLED',
-        fingerprint: `sha256:${Math.random().toString(16).slice(2, 10)}…${Math.random().toString(16).slice(2, 6)}`,
+        distributionId: null,
+        isDeleted: false,
         validFrom: timestamp,
         expiresAt: body.expiresAt ?? null,
         graceUntil: null,
@@ -2654,7 +2588,8 @@ export const OpenPlatformHandlers = [
         versionNo: current.versionNo + 1,
         credentialStatus: 'ACTIVE',
         accessState: 'ENABLED',
-        fingerprint: `sha256:${Math.random().toString(16).slice(2, 10)}…${Math.random().toString(16).slice(2, 6)}`,
+        distributionId: null,
+        isDeleted: false,
         validFrom: timestamp,
         expiresAt: body.expiresAt ?? current.expiresAt,
         graceUntil: null,
@@ -2680,9 +2615,9 @@ export const OpenPlatformHandlers = [
   http.get('/api/v1/credential-batches', ({ request }) => {
     const url = new URL(request.url);
     const productId = url.searchParams.get('productId');
-    const pageSize = Math.min(Math.max(Number(url.searchParams.get('pageSize') ?? 20), 1), 100);
+    const pageSize = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 100);
     const cursor = url.searchParams.get('cursor');
-    const filtered = manufacturingBatches
+    const filtered = credentialOrders
       .filter((batch) => !productId || batch.productId === productId)
       .sort((left, right) => right.createTime - left.createTime);
     return HttpResponse.json(ok(credentialCursorPage(filtered, cursor, pageSize, (item) => item.batchId)));
@@ -2690,223 +2625,88 @@ export const OpenPlatformHandlers = [
 
   http.post('/api/v1/credential-batches', async ({ request }) => {
     try {
-      const body = (await request.json()) as { productId?: string; quantity?: number; grantReference?: string; expiresAt?: number | null };
-      const productId = body.productId?.trim();
-      const quantity = Number(body.quantity);
-      const product = productId ? credentialProduct(productId) : undefined;
-      if (!productId || !product) return fail('PRODUCT_NOT_FOUND', '产品不存在。', 404);
-      if (!credentialProductCanProvision(productId)) return fail('PRODUCT_NOT_PUBLISHED', '产品发布后才能创建量产批次。', 409);
-      if (!credentialProductSupportsDeviceSecret(product)) {
-        return fail('DEVICE_SECRET_NOT_ENABLED', '当前产品未启用设备密钥，不支持创建制造批次。', 409);
+      const body = (await request.json()) as { productId: string; quantity: number; batchRequestId: string; expiresAt?: number | null };
+      const { productId, quantity } = body;
+      const reference = body.batchRequestId?.trim();
+      const expiresAt = body.expiresAt ?? null;
+      if (!reference || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) {
+        return fail('PARAM_INVALID', '请填写订单引用及 1 到 10000 之间的整数数量。');
       }
-      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10000) return fail('PARAM_INVALID', '批次数量需要在 1 到 10000 之间。', 400);
-      if (!body.grantReference?.trim()) return fail('PARAM_INVALID', '请填写量产批次引用。', 400);
-      const pendingPreRegistrations = credentialProductUsesPreRegistration(product)
-        ? pendingPreRegistrationsForProduct(productId)
-        : [];
-      if (credentialProductUsesPreRegistration(product)) {
-        if (pendingPreRegistrations.length === 0) {
-          return fail('PRE_REGISTRATION_REQUIRED', '严格接入产品需要先导入待绑定预注册资格。', 409);
+      const existing = ordersByRequestId.get(reference);
+      if (existing) {
+        if (existing.productId !== productId || existing.targetQuantity !== quantity || existing.expiresAt !== expiresAt) {
+          return fail('PARAM_INVALID', '同一订单引用使用了不同的请求内容。');
         }
-        if (quantity !== pendingPreRegistrations.length) {
-          return fail(
-            'PRE_REGISTRATION_QUANTITY_MISMATCH',
-            `严格接入产品的批次数量必须等于当前待绑定预注册数量（${pendingPreRegistrations.length}）。`,
-            409,
-          );
-        }
+        return HttpResponse.json(ok(existing));
       }
       const timestamp = Date.now();
-      const batchId = newId('batch');
-      const batch: CredentialManufacturingBatchView = {
-        grantId: newId('grant'),
-        batchId,
-        productId,
-        status: 'AVAILABLE',
-        targetQuantity: quantity,
-        availableCount: quantity,
-        expiredCount: 0,
-        voidCount: 0,
-        expiresAt: body.expiresAt ?? null,
-        allocatedQuantity: 0,
-        createTime: timestamp,
-        updateTime: timestamp,
+      if (expiresAt != null && (!Number.isFinite(expiresAt) || expiresAt <= timestamp)) {
+        return fail('PARAM_INVALID', '订单失效时间必须晚于当前时间。');
+      }
+      const product = credentialProduct(productId);
+      if (!product) return fail('PRODUCT_NOT_FOUND', '产品不存在。', 404);
+      if (product.lifecycleStatus !== 'PUBLISHED' || !credentialProductSupportsDeviceSecret(product)) {
+        return fail('PRODUCT_NOT_ELIGIBLE', '只有已发布的设备密钥产品可以创建凭证订单。', 409);
+      }
+      const order: CredentialOrderView = {
+        grantId: newId('grant'), batchId: newId('batch'), productId, status: 'AVAILABLE',
+        targetQuantity: quantity, availableCount: quantity, allocatedQuantity: 0, expiresAt,
+        createTime: timestamp, updateTime: timestamp,
       };
-      const generated = Array.from({ length: quantity }, (_, index) => {
-        const suffix = `${timestamp.toString(36)}-${String(index + 1).padStart(5, '0')}`;
-        const credentialId = `cred_${batchId}_${index + 1}`;
-        const credentialFamilyId = `family_${batchId}_${index + 1}`;
-        const hardwareUuid = pendingPreRegistrations[index]?.hardwareUuid ?? `HW-${productId}-${suffix}`.toUpperCase();
-        const credential: CredentialRecord = {
-          credentialId,
-          credentialFamilyId,
-          versionNo: 1,
-          productId,
-          hardwareUuid,
-          deviceId: null,
-          kind: 'DEVICE_SECRET',
-          credentialStatus: 'ACTIVE',
-          accessState: 'ENABLED',
-          fingerprint: `sha256:${newId('fp')}`,
-          validFrom: timestamp,
-          expiresAt: batch.expiresAt,
-          graceUntil: null,
-          createTime: timestamp,
-          updateTime: timestamp,
-          securityVersion: 1,
-          secret: `ds_${newId('secret')}`,
-        };
-        const item: CredentialManufacturingItemView = {
-          itemId: `item_${batchId}_${index + 1}`,
-          batchId,
-          productId,
-          hardwareUuid,
-          credentialFamilyId,
-          credentialId,
-          credentialVersion: 1,
-          boundDeviceId: null,
-          status: 'AVAILABLE',
-          expiresAt: batch.expiresAt,
-          distributionId: null,
-          allocatedAt: null,
-          boundAt: null,
-          version: 1,
-          createTime: timestamp,
-          updateTime: timestamp,
-        };
-        return { credential, item };
-      });
-      manufacturingBatches.unshift(batch);
-      credentials = [...generated.map((entry) => entry.credential), ...credentials];
-      manufacturingItems = [...generated.map((entry) => entry.item), ...manufacturingItems];
-      return HttpResponse.json(ok(batch), { status: 201 });
+      credentialOrders.unshift(order);
+      ordersByRequestId.set(reference, order);
+      return HttpResponse.json(ok(order), { status: 201 });
     } catch {
       return fail('PARAM_INVALID', '请求内容不是有效 JSON。', 400);
     }
   }),
 
   http.get('/api/v1/credential-batches/:batchId', ({ params }) => {
-    const batch = manufacturingBatches.find((item) => item.batchId === String(params.batchId));
-    if (!batch) return fail('BATCH_NOT_FOUND', '量产批次不存在。', 404);
+    const batch = credentialOrders.find((item) => item.batchId === String(params.batchId));
+    if (!batch) return fail('BATCH_NOT_FOUND', '凭证订单不存在。', 404);
     return HttpResponse.json(ok(clone(batch)));
   }),
 
-  http.get('/api/v1/credential-batches/:batchId/items', ({ params, request }) => {
-    const batchId = String(params.batchId);
-    const batch = manufacturingBatches.find((item) => item.batchId === batchId);
-    if (!batch) return fail('BATCH_NOT_FOUND', '量产批次不存在。', 404);
-    const url = new URL(request.url);
-    const limit = Number(url.searchParams.get('limit') ?? 20);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail('PARAM_INVALID', 'limit 需要在 1 到 100 之间。', 400);
-    const cursor = url.searchParams.get('cursor');
-    const status = url.searchParams.get('status');
-    const hardwareUuidPrefix = url.searchParams.get('hardwareUuidPrefix')?.trim();
-    const credentialId = url.searchParams.get('credentialId')?.trim();
-    const sortBy = url.searchParams.get('sortBy') ?? 'createTime';
-    const sortDirection = url.searchParams.get('sortDirection') ?? 'DESC';
-    if (status && !['AVAILABLE', 'BOUND', 'EXPIRED', 'REVOKED', 'VOID'].includes(status)) return fail('PARAM_INVALID', '制造项状态不合法。', 400);
-    if (sortBy !== 'createTime' || !['ASC', 'DESC'].includes(sortDirection)) return fail('PARAM_INVALID', '制造项排序参数不合法。', 400);
-    const records = manufacturingItems
-      .filter((item) => item.batchId === batchId)
-      .filter((item) => !status || item.status === status)
-      .filter((item) => !hardwareUuidPrefix || item.hardwareUuid.startsWith(hardwareUuidPrefix))
-      .filter((item) => !credentialId || item.credentialId === credentialId)
-      .sort((left, right) => sortDirection === 'ASC' ? left.createTime - right.createTime : right.createTime - left.createTime);
-    return HttpResponse.json(ok(credentialCursorPage(records, cursor, limit, (item) => item.itemId)));
-  }),
-
-  http.get('/api/v1/credential-batches/:batchId/items/:itemId', ({ params }) => {
-    const batchId = String(params.batchId);
-    const batch = manufacturingBatches.find((item) => item.batchId === batchId);
-    if (!batch) return fail('BATCH_NOT_FOUND', '量产批次不存在。', 404);
-    const item = manufacturingItems.find((entry) => entry.itemId === String(params.itemId) && entry.batchId === batchId);
-    if (!item) return fail('ITEM_NOT_FOUND', '制造项不存在。', 404);
-    return HttpResponse.json(ok(clone(item)));
-  }),
-
-  http.post('/api/v1/credential-batches/:batchId/items/:itemId/void', async ({ params, request }) => {
-    try {
-      const batchId = String(params.batchId);
-      const batch = manufacturingBatches.find((entry) => entry.batchId === batchId);
-      if (!batch) return fail('BATCH_NOT_FOUND', '量产批次不存在。', 404);
-      const item = manufacturingItems.find((entry) => entry.itemId === String(params.itemId) && entry.batchId === batchId);
-      if (!item) return fail('ITEM_NOT_FOUND', '制造项不存在。', 404);
-      const body = (await request.json()) as { reasonCode?: string; reason?: string; expectedVersion?: number };
-      if (!body.reasonCode?.trim() || !Number.isInteger(body.expectedVersion)) return fail('PARAM_INVALID', 'reasonCode 和 expectedVersion 为必填项。', 400);
-      if (body.reason && body.reason.length > 256) return fail('PARAM_INVALID', 'reason 不能超过 256 个字符。', 400);
-      if (item.status === 'VOID') return HttpResponse.json(ok(clone(item)));
-      if (item.status !== 'AVAILABLE' || body.expectedVersion !== item.version) return fail('INVALID_STATE', '制造项状态或版本已变化，请刷新后重试。', 409);
-      const credential = credentials.find((entry) => entry.credentialId === item.credentialId);
-      if (!credential || credential.kind !== 'DEVICE_SECRET' || credential.credentialStatus !== 'ACTIVE') return fail('INVALID_STATE', '关联设备凭证当前不可作废。', 409);
-      const timestamp = Date.now();
-      credential.credentialStatus = 'REVOKED';
-      credential.securityVersion += 1;
-      credential.updateTime = timestamp;
-      item.status = 'VOID';
-      item.version += 1;
-      item.updateTime = timestamp;
-      batch.availableCount = Math.max(0, batch.availableCount - 1);
-      batch.voidCount += 1;
-      batch.updateTime = timestamp;
-      return HttpResponse.json(ok(clone(item)));
-    } catch {
-      return fail('PARAM_INVALID', '请求内容不是有效 JSON。', 400);
-    }
-  }),
-
   http.get('/api/v1/credential-distributions/:batchId/distributions', ({ params }) => {
-    const batch = manufacturingBatches.find((item) => item.batchId === String(params.batchId));
-    if (!batch) return fail('BATCH_NOT_FOUND', '量产批次不存在。', 404);
+    const batch = credentialOrders.find((item) => item.batchId === String(params.batchId));
+    if (!batch) return fail('BATCH_NOT_FOUND', '凭证订单不存在。', 404);
     return HttpResponse.json(ok(credentialDistributions.filter((item) => item.batchId === batch.batchId).map(clone)));
   }),
 
   http.post('/api/v1/credential-distributions', async ({ request }) => {
     try {
-      const body = (await request.json()) as { batchId?: string; quantity?: number; requestReference?: string };
-      const batch = manufacturingBatches.find((item) => item.batchId === body.batchId);
-      const quantity = Number(body.quantity);
-      if (!batch) return fail('BATCH_NOT_FOUND', '量产批次不存在。', 404);
-      if (!credentialProductCanProvision(batch.productId)) return fail('PRODUCT_NOT_PUBLISHED', '产品发布后才能划拨凭证。', 409);
-      if (!credentialProductSupportsDeviceSecret(credentialProduct(batch.productId))) {
-        return fail('DEVICE_SECRET_NOT_ENABLED', '当前产品未启用设备密钥，不支持划拨制造凭证。', 409);
+      const body = (await request.json()) as { batchId: string; quantity: number; distributionRequestId: string };
+      const { batchId, quantity } = body;
+      const distributionRequestId = body.distributionRequestId?.trim();
+      if (!distributionRequestId || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) {
+        return fail('PARAM_INVALID', '请填写领取单引用及 1 到 10000 之间的整数数量。');
       }
-      if (!Number.isInteger(quantity) || quantity < 1) return fail('PARAM_INVALID', '划拨数量需要大于 0。', 400);
-      if (quantity > batch.availableCount) return fail('INSUFFICIENT_AVAILABLE_ITEMS', '批次可划拨数量不足。', 409);
-      if (!body.requestReference?.trim()) return fail('PARAM_INVALID', '请填写业务幂等引用。', 400);
-      const existing = credentialDistributions.find((item) => item.requestReference === body.requestReference);
-      if (existing) return HttpResponse.json(ok(clone(existing)));
-      const allocatedItems = manufacturingItems
-        .filter((item) => item.batchId === batch.batchId && item.status === 'AVAILABLE' && !item.distributionId)
-        .sort((left, right) => left.createTime - right.createTime)
-        .slice(0, quantity);
-      if (credentialProductUsesPreRegistration(credentialProduct(batch.productId)) && allocatedItems.length !== quantity) {
-        return fail('MANUFACTURING_ITEMS_NOT_READY', '严格预注册批次的制造项尚未全部生成，暂时不能划拨或导出。', 409);
+      const existing = credentialDistributions.find((item) => item.distributionRequestId === distributionRequestId);
+      if (existing) {
+        if (existing.batchId !== batchId || existing.requestedQuantity !== quantity) {
+          return fail('PARAM_INVALID', '同一领取单引用使用了不同的订单或数量。');
+        }
+        return HttpResponse.json(ok(existing));
       }
+      const order = credentialOrders.find((item) => item.batchId === batchId);
+      if (!order) return fail('BATCH_NOT_FOUND', '凭证订单不存在。', 404);
       const timestamp = Date.now();
-      const distributionId = newId('distribution');
+      if (quantity > order.availableCount || (order.expiresAt != null && order.expiresAt <= timestamp)) {
+        return fail('INVALID_STATE', '订单已到期或可领取数量不足。', 409);
+      }
+      const product = credentialProduct(order.productId);
+      if (product?.lifecycleStatus !== 'PUBLISHED' || !credentialProductSupportsDeviceSecret(product)) {
+        return fail('PRODUCT_NOT_ELIGIBLE', '当前产品不能领取凭证。', 409);
+      }
       const distribution: CredentialDistributionView = {
-        distributionId,
-        productId: batch.productId,
-        batchId: batch.batchId,
-        requestReference: body.requestReference.trim(),
-        requestedQuantity: quantity,
-        allocatedQuantity: quantity,
-        allocationHash: `sha256:allocation-${Math.random().toString(36).slice(2, 10)}`,
-        status: 'FROZEN',
-        frozenAt: timestamp,
-        expiresAt: batch.expiresAt,
-        version: 1,
-        createTime: timestamp,
-        updateTime: timestamp,
+        distributionId: newId('distribution'), productId: order.productId, batchId, distributionRequestId,
+        requestedQuantity: quantity, createTime: timestamp, updateTime: timestamp,
       };
-      allocatedItems.forEach((item) => {
-        item.distributionId = distributionId;
-        item.allocatedAt = timestamp;
-        item.updateTime = timestamp;
-      });
-      batch.availableCount -= quantity;
-      batch.allocatedQuantity += quantity;
-      batch.updateTime = timestamp;
+      credentials.push(...issuePickupCredentials(distribution, order.expiresAt));
+      order.availableCount -= quantity;
+      order.allocatedQuantity += quantity;
+      order.status = order.availableCount === 0 ? 'EXHAUSTED' : 'AVAILABLE';
+      order.updateTime = timestamp;
       credentialDistributions.unshift(distribution);
       return HttpResponse.json(ok(distribution), { status: 201 });
     } catch {
@@ -2916,14 +2716,30 @@ export const OpenPlatformHandlers = [
 
   http.get('/api/v1/credential-distributions/:distributionId', ({ params }) => {
     const distribution = credentialDistributions.find((item) => item.distributionId === String(params.distributionId));
-    if (!distribution) return fail('DISTRIBUTION_NOT_FOUND', '凭证划拨不存在。', 404);
+    if (!distribution) return fail('DISTRIBUTION_NOT_FOUND', '领取单不存在。', 404);
     return HttpResponse.json(ok(clone(distribution)));
+  }),
+
+  http.get('/api/v1/credential-distributions/:distributionId/credentials', ({ params, request }) => {
+    const distribution = credentialDistributions.find((item) => item.distributionId === params.distributionId);
+    if (!distribution) return fail('DISTRIBUTION_NOT_FOUND', '领取单不存在。', 404);
+    const query = new URL(request.url).searchParams;
+    const prefix = query.get('hardwareUuidPrefix');
+    const fields = ['credentialId', 'credentialStatus', 'accessState', 'hardwareUuid', 'deviceId', 'credentialFamilyId'] as const;
+    const limit = Number(query.get('limit') ?? 20);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail('PARAM_INVALID', '分页数量无效。');
+    const members = credentials.filter((item) => item.distributionId === distribution.distributionId
+      && fields.every((field) => !query.get(field) || item[field] === query.get(field))
+      && (!prefix || item.hardwareUuid?.startsWith(prefix)))
+      .sort((left, right) => left.credentialId.localeCompare(right.credentialId))
+      .map(toCredentialSummary);
+    return HttpResponse.json(ok(credentialCursorPage(members, query.get('cursor'), limit, (item) => item.credentialId)));
   }),
 
   http.get('/api/v1/credential-exports', ({ request }) => {
     const url = new URL(request.url);
     const productId = url.searchParams.get('productId');
-    const pageSize = Math.min(Math.max(Number(url.searchParams.get('pageSize') ?? 20), 1), 100);
+    const pageSize = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 100);
     const cursor = url.searchParams.get('cursor');
     const filtered = credentialExports
       .filter((item) => !productId || item.productId === productId)
@@ -2935,29 +2751,27 @@ export const OpenPlatformHandlers = [
     try {
       const body = (await request.json()) as { distributionId?: string; format?: 'JSON' | 'EXCEL' };
       const distribution = credentialDistributions.find((item) => item.distributionId === body.distributionId);
-      if (!distribution) return fail('DISTRIBUTION_NOT_FOUND', '凭证划拨不存在。', 404);
+      if (!distribution) return fail('DISTRIBUTION_NOT_FOUND', '领取单不存在。', 404);
       if (!credentialProductSupportsDeviceSecret(credentialProduct(distribution.productId))) {
         return fail('DEVICE_SECRET_NOT_ENABLED', '当前产品未启用设备密钥，不支持导出设备凭证。', 409);
       }
-      if (distribution.status !== 'FROZEN') return fail('DISTRIBUTION_NOT_READY', '只有已冻结的划拨集合可以导出。', 409);
       if (!body.format || !['JSON', 'EXCEL'].includes(body.format)) return fail('PARAM_INVALID', '导出格式不合法。', 400);
-      const snapshotItemIds = manufacturingItems
-        .filter((item) => item.distributionId === distribution.distributionId && !['VOID', 'EXPIRED', 'REVOKED'].includes(item.status))
-        .map((item) => item.itemId);
-      if (credentialProductUsesPreRegistration(credentialProduct(distribution.productId)) && snapshotItemIds.length !== distribution.allocatedQuantity) {
-        return fail('EXPORT_ITEMS_NOT_READY', '严格预注册划拨集合的制造项数量与导出数量不一致，不能创建导出任务。', 409);
-      }
       const timestamp = Date.now();
+      const successCount = credentials.filter((credential) => credential.distributionId === distribution.distributionId
+        && !credential.isDeleted && credential.kind === 'DEVICE_SECRET' && credential.credentialStatus === 'ACTIVE'
+        && credential.accessState === 'ENABLED' && (credential.expiresAt == null || credential.expiresAt > timestamp)).length;
+      const exportId = newId('export');
+      const skipped = successCount < distribution.requestedQuantity;
       const task: CredentialExportTaskView = {
-        exportId: newId('export'),
+        exportId,
         batchId: distribution.batchId,
         distributionId: distribution.distributionId,
         productId: distribution.productId,
         format: body.format,
-        status: 'SUCCEEDED',
-        expectedCount: distribution.allocatedQuantity,
-        successCount: distribution.allocatedQuantity,
-        skipReportObjectKey: null,
+        status: skipped ? 'PARTIALLY_SUCCEEDED' : 'SUCCEEDED',
+        expectedCount: distribution.requestedQuantity,
+        successCount,
+        skipReportObjectKey: skipped ? `${exportId}/skip-report` : null,
         retentionUntil: timestamp + 15 * 60 * 1000,
         failureCode: null,
         version: 1,
@@ -2965,7 +2779,6 @@ export const OpenPlatformHandlers = [
         updateTime: timestamp,
       };
       credentialExports.unshift(task);
-      credentialExportSnapshots.set(task.exportId, snapshotItemIds);
       return HttpResponse.json(ok(task), { status: 201 });
     } catch {
       return fail('PARAM_INVALID', '请求内容不是有效 JSON。', 400);
@@ -2986,10 +2799,6 @@ export const OpenPlatformHandlers = [
     }
     if (!['SUCCEEDED', 'PARTIALLY_SUCCEEDED'].includes(task.status)) return fail('EXPORT_NOT_READY', '导出任务尚未完成。', 409);
     if (task.retentionUntil == null || task.retentionUntil <= Date.now()) return fail('INVALID_STATE', '下载链接申请期限已结束。', 409);
-    const snapshotItemIds = credentialExportSnapshots.get(task.exportId);
-    if (snapshotItemIds && credentialProductUsesPreRegistration(credentialProduct(task.productId)) && snapshotItemIds.length !== task.expectedCount) {
-      return fail('EXPORT_ITEMS_NOT_READY', '导出快照与严格预注册批次数量不一致，不能创建下载授权。', 409);
-    }
     return HttpResponse.json(ok({ downloadUrl: `/mock-downloads/${task.exportId}.${task.format === 'EXCEL' ? 'xlsx' : 'json'}`, expiresAt: Date.now() + 5 * 60 * 1000 }));
   }),
 
@@ -4730,8 +4539,7 @@ export const openPlatformSeed = {
   parserProfiles: () => parserProfiles,
   parserProfileVersions: () => parserProfileVersions,
   credentials: () => credentials,
-  manufacturingBatches: () => manufacturingBatches,
-  manufacturingItems: () => manufacturingItems,
+  credentialOrders: () => credentialOrders,
   credentialDistributions: () => credentialDistributions,
   credentialExports: () => credentialExports,
   preRegistrations: () => preRegistrations,

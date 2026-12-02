@@ -25,6 +25,7 @@ import ResourceTags from './tags';
 import DeviceCommands from './commands';
 import { ReportRecords } from './report-records';
 import DeviceUnbindActions from './unbind-actions';
+import { DeviceCredentialRotation } from './credential-rotation';
 import { ConnectivityBadge } from './connectivity-badge';
 import { DeviceSection as Panel, DeviceTabsNav, DetailField } from './layout';
 
@@ -143,6 +144,7 @@ export default function DeviceDetails({ projectId, id, back, openGroup, backLabe
           <div className="flex flex-wrap items-center gap-2" aria-label="设备管理操作">
             {device.lifecycle !== 'DELETING' && <Action label="编辑资料" submitLabel="保存更改" permission="device:update" description="设备名称可以修改或重复，设备 ID 和产品归属保持不变。" initial={{ deviceName: device.deviceName ?? '', description: device.description ?? '' }} fields={[{ name: 'deviceName', label: '设备名称', required: true, maxLength: 128 }, { name: 'description', label: '说明', type: 'textarea', maxLength: 512 }]} run={async v => { await deviceRequest(projectId, `${devicePath(id)}/profile`, 'PUT', { deviceName: v.deviceName.trim(), description: v.description.trim() || null, customIconUrl: device.customIconUrl });  }} done={refresh} />}
           {device.lifecycle !== 'DELETING' && <Action label={device.lifecycle === 'DISABLED' ? '启用设备' : '停用设备'} submitLabel={device.lifecycle === 'DISABLED' ? '确认启用' : '确认停用'} permission="device:update" description={device.lifecycle === 'DISABLED' ? '启用后按已有激活事实恢复管理状态，不代表设备立即在线。' : '停用会限制设备接入，保留设备档案和首次激活记录。提交后不等待设备断线确认。'} fields={[{ name: 'reason', label: '操作说明（选填）', type: 'textarea', maxLength: 512 }]} run={async v => { try { await deviceRequest(projectId, `${devicePath(id)}/enabled`, 'PUT', { enabled: device.lifecycle === 'DISABLED', reason: v.reason.trim() || null });  } finally { refresh(); } }} />}
+          {device.authRoute === 'DEVICE_SECRET' && device.lifecycle !== 'DELETING' && <DeviceCredentialRotation projectId={projectId} productId={device.productId} deviceId={id} enabled={product.data?.lifecycleStatus === 'PUBLISHED' && (device.lifecycle === 'ACTIVE' || !!device.activation)} />}
           <DeviceUnbindActions projectId={projectId} device={device} done={back} />
           </div>
         </div>
