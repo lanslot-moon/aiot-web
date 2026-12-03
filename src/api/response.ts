@@ -21,6 +21,7 @@ export const apiCode = {
   deviceNotFound: 40001,
   deviceDependencyTimeout: 40014,
   deviceResultUnknown: 40015,
+  credentialRequestInProgress: 20026,
   simulationInvalidArgument: 80000,
   simulationIdempotencyConflict: 80002,
   simulationReportInProgress: 80019,

@@ -1,3 +1,5 @@
+import { useIam } from '@/context/iam-context/identity';
+import { apiCode } from '@/api/response';
 import { copyText } from '@/lib/clipboard';
 import { ExportReasons } from './export-reasons';
 import { formatDateTime } from '@/lib/date-time';
@@ -452,18 +454,53 @@ function CreateOrderDialog({
   );
 }
 
-function CreateDistributionDialog({ batch, onOpenChange, onCreated }: {
+function DistributionTokenButton({ distributionId, allowed }: { distributionId: string; allowed: boolean }) {
+  const [token, setToken] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const reveal = async () => {
+    setLoading(true);
+    try {
+      const value = await openPlatformPost<string>(`/api/v1/credential-distributions/${encodeURIComponent(distributionId)}/token`);
+      setToken(value);
+    } catch (error) {
+      toast.error(error instanceof OpenPlatformApiError ? error.message : '读取领取单 token 失败。');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return <>
+    <Button type="button" variant="outline" size="sm" className="gap-1.5"
+      disabled={!allowed || loading} aria-busy={loading}
+      aria-label={`查看领取单 ${distributionId} 的 token`} onClick={() => void reveal()}>
+      {loading ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
+      <span>{loading ? '读取中…' : '查看 token'}</span>
+    </Button>
+    {allowed && token !== null && <Dialog open onOpenChange={(open) => { if (!open) setToken(null); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>领取单 token</DialogTitle>
+          <DialogDescription>领取单 {distributionId}</DialogDescription>
+        </DialogHeader>
+        <code className="select-all break-all rounded-md bg-muted p-3">{token}</code>
+      </DialogContent>
+    </Dialog>}
+  </>;
+}
+
+function CreateDistributionDialog({ batch, onOpenChange, onReviewRecords }: {
   batch: CredentialOrderView;
   onOpenChange: (open: boolean) => void;
-  onCreated: (distribution: CredentialDistributionView) => Promise<unknown>;
+  onReviewRecords: (distribution?: CredentialDistributionView) => Promise<unknown>;
 }) {
   const [quantity, setQuantity] = useState('');
-  const [reference, setReference] = useState('');
-  const [requestId] = useState(() => uuidv4());
+  const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     if (!canClaimOrder(batch)) {
       toast.error('订单已到期或额度已领完。');
       return;
@@ -474,20 +511,25 @@ function CreateDistributionDialog({ batch, onOpenChange, onCreated }: {
       return;
     }
     setBusy(true);
+    let distribution: CredentialDistributionView | undefined;
     try {
-      const distribution = await openPlatformPost<CredentialDistributionView>('/api/v1/credential-distributions', {
+      distribution = await openPlatformPost<CredentialDistributionView>('/api/v1/credential-distributions', {
         batchId: batch.batchId,
         quantity: parsedQuantity,
-        distributionRequestId: reference.trim() || requestId,
+        description: description.trim() || null,
       });
       toast.success(`领取单已创建，已签发 ${formatNumber(distribution.requestedQuantity)} 份凭证。`);
-      onOpenChange(false);
-      await onCreated(distribution).catch(() => toast.error('领取单已创建，列表刷新失败。'));
     } catch (error) {
-      toast.error(error instanceof OpenPlatformApiError ? error.message : '创建领取单失败，请稍后重试。');
-    } finally {
-      setBusy(false);
+      if (error instanceof OpenPlatformApiError && error.code != null && error.status < 500
+        && ![408, 500, 502, 503, 504, apiCode.credentialRequestInProgress].includes(error.code) && error.status !== 408) {
+        toast.error(error.message);
+        setBusy(false);
+        return;
+      }
+      toast.warning('领取结果尚未确认，请先核对该订单的领取记录，再决定是否重新领取。');
     }
+    onOpenChange(false);
+    await onReviewRecords(distribution).catch(() => toast.error('领取记录刷新失败，请点击「刷新状态」重新查询。'));
   };
 
   return (
@@ -513,8 +555,8 @@ function CreateDistributionDialog({ batch, onOpenChange, onCreated }: {
             <Input required id="distribution-quantity" type="number" min={1} max={batch.availableCount} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="输入本次领取数量" />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="distribution-reference">领取单引用（可选）</Label>
-            <Input maxLength={128} id="distribution-reference" value={reference} onChange={(event) => setReference(event.target.value)} placeholder="填写产线领用单号，或留空自动生成" />
+            <Label htmlFor="distribution-description">领取用途（选填）</Label>
+            <Input id="distribution-description" maxLength={200} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="例如：深圳工厂产线烧录" />
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>取消</Button>
@@ -568,7 +610,6 @@ function ExportDialog({
           <form className="space-y-4" onSubmit={(event) => void submit(event)}>
             <div className="rounded-xl border bg-muted/20 p-3 text-sm">
               <div className="flex items-center justify-between gap-3"><span className="text-muted-foreground">领取数量</span><span className="font-semibold tabular-nums">{formatNumber(distribution.requestedQuantity)} 份</span></div>
-              <div className="mt-2 flex items-center justify-between gap-3"><span className="text-muted-foreground">领取单引用</span><span>{distribution.distributionRequestId}</span></div>
             </div>
             <div className="space-y-2">
               <Label>导出格式</Label>
@@ -755,9 +796,10 @@ function DistributionDetailPanel({ distribution, canManage, onClose, onExport, o
     </div>
     <div className="space-y-2">
       <h2 id="pickup-detail-heading" ref={headingRef} tabIndex={-1} className="break-all text-lg font-semibold outline-none">领取单 {distribution.distributionId}</h2>
+      {distribution.description && <p className="break-words text-sm">领取用途：{distribution.description}</p>}
       <p className="text-sm">已领取 <strong>{formatNumber(distribution.requestedQuantity)}</strong> 份 · {formatDateTime(distribution.createTime)}</p>
       <div className="flex flex-wrap gap-x-4 gap-y-1 break-all text-xs text-muted-foreground">
-        <span>领取单引用 <code>{distribution.distributionRequestId}</code></span><span>来源订单 <code>{distribution.batchId}</code></span>
+        <span>来源订单 <code>{distribution.batchId}</code></span>
       </div>
     </div>
     <DeviceCredentialList list={list} distributionId={distribution.distributionId} canManage={canManage} onUpdated={onUpdated} emptyMessage="这张领取单没有凭证。" />
@@ -925,6 +967,8 @@ const ProductCredentialsPage = () => {
 };
 
 function ProductCredentials({ projectId, productId }: { projectId: string; productId: string }) {
+  const { authorization, session } = useIam();
+  const canViewToken = authorization.data?.permissionCodes.includes('manufacturing:token-view') === true;
   const [activeTab, setActiveTab] = useState('');
   const { mutate: mutateCache } = useSWRConfig();
   const [distributionOrderId, setDistributionOrderId] = useState('');
@@ -1239,11 +1283,18 @@ function ProductCredentials({ projectId, productId }: { projectId: string; produ
                 </div>
               </div>
               <div className="overflow-hidden rounded-xl border">
-                <Table>
+                <Table className="min-w-[66rem] table-fixed text-left [&_td]:px-3 [&_th]:px-3">
+                  <colgroup>
+                    <col className="w-[24%]" />
+                    <col />
+                    <col className="w-[14%]" />
+                    <col />
+                    <col className="w-70" />
+                  </colgroup>
                   <TableHeader>
                     <TableRow>
                       <TableHead>领取单号</TableHead>
-                      <TableHead>领取请求号</TableHead>
+                      <TableHead>领取用途</TableHead>
                       <TableHead>领取数量</TableHead>
                       <TableHead>领取时间</TableHead>
                       <TableHead>操作</TableHead>
@@ -1251,11 +1302,17 @@ function ProductCredentials({ projectId, productId }: { projectId: string; produ
                   </TableHeader>
                   <TableBody>
                     {batchesLoading || distributionsLoading || batchesError || distributionsError ? <RequestTableState colSpan={5} error={batchesError || distributionsError} loading={batchesLoading || distributionsLoading} onRetry={() => void (batchesError ? mutateBatches() : mutateDistributions())} /> : sortedDistributions.length === 0 ? <TableRow><TableCell colSpan={5} className="h-32 text-center text-sm text-muted-foreground">{selectedOrder ? '这笔订单还没有领取记录。' : '请先创建凭证订单。'}</TableCell></TableRow> : sortedDistributions.map((distribution) => <TableRow key={distribution.distributionId} className="transition-colors hover:bg-muted/20">
-                      <TableCell><button type="button" className="text-left font-medium underline-offset-4 hover:underline" onClick={() => void openDistributionDetail(distribution)}>{distribution.distributionId}</button></TableCell>
-                      <TableCell>{distribution.distributionRequestId}</TableCell>
-                      <TableCell>{formatNumber(distribution.requestedQuantity)}</TableCell>
-                      <TableCell>{formatDateTime(distribution.createTime)}</TableCell>
-                      <TableCell><div className="flex gap-1.5"><Button type="button" variant="ghost" size="sm" onClick={() => void openDistributionDetail(distribution)}>查看凭证</Button>{canManageOrders ? <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setExportDistribution(distribution)}><CloudDownload className="size-3.5" aria-hidden />导出</Button> : null}</div></TableCell>
+                      <TableCell>{distribution.distributionId}</TableCell>
+                      <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{distribution.description || '—'}</TableCell>
+                      <TableCell className="tabular-nums">{formatNumber(distribution.requestedQuantity)}</TableCell>
+                      <TableCell className="tabular-nums">{formatDateTime(distribution.createTime)}</TableCell>
+                      <TableCell>
+                        <div className="flex w-max items-center gap-1.5">
+                          <Button type="button" variant="ghost" size="sm" className="pl-0!" onClick={() => openDistributionDetail(distribution)}>查看凭证</Button>
+                          <DistributionTokenButton key={canViewToken ? session?.sessionId : 'disabled'} distributionId={distribution.distributionId} allowed={canViewToken && !!session} />
+                          {canManageOrders && <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setExportDistribution(distribution)}><CloudDownload className="size-3.5" aria-hidden />导出</Button>}
+                        </div>
+                      </TableCell>
                     </TableRow>)}
                   </TableBody>
                 </Table>
@@ -1357,11 +1414,11 @@ function ProductCredentials({ projectId, productId }: { projectId: string; produ
       </ProjectWorkspaceShell>
 
       {batchDialogOpen && canManageOrders && <CreateOrderDialog onOpenChange={setBatchDialogOpen} productId={productId} onCreated={async () => { setActiveTab('batches'); await mutateBatches(); }} />}
-      {canManageOrders && claimOrder && <CreateDistributionDialog key={claimOrder.batchId} batch={claimOrder} onOpenChange={(open) => { if (!open) setClaimOrderId(''); }} onCreated={async (distribution) => {
-        setDistributionOrderId(distribution.batchId);
-        setDistributionDetail(distribution);
+      {canManageOrders && claimOrder && <CreateDistributionDialog key={claimOrder.batchId} batch={claimOrder} onOpenChange={(open) => { if (!open) setClaimOrderId(''); }} onReviewRecords={async (distribution) => {
+        setDistributionOrderId(claimOrder.batchId);
+        setDistributionDetail(distribution ?? null);
         setActiveTab('distributions');
-        await Promise.all([mutateBatches(), mutateCredentials(), mutateCache(orderDistributionsKey(distribution.batchId))]);
+        await Promise.all([mutateBatches(), mutateCredentials(), mutateCache(orderDistributionsKey(claimOrder.batchId))]);
       }} />}
       <ExportDialog distribution={canManageOrders ? exportDistribution : null} onOpenChange={(open) => { if (!open) setExportDistribution(null); }} onCreated={async () => { setActiveTab('exports'); await mutateExports(); }} />
       <PreRegistrationDialog open={preRegistrationDialogOpen && canImportPreRegistrations} onOpenChange={setPreRegistrationDialogOpen} productId={productId} onCreated={mutatePreRegistrations} />

@@ -1,4 +1,4 @@
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { apiCode, type RestResult } from 'src/api/response';
 import { categoryLabel } from 'src/lib/open-platform-category';
 import {
@@ -75,6 +75,11 @@ const mockBusinessCodes: Partial<Record<string, number>> = {
 
 function newId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+}
+
+function generateDistributionToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function clone<T>(value: T): T {
@@ -1829,10 +1834,10 @@ const seedCredentialOrders: CredentialOrderView[] = [
 
 const seedCredentialDistributions: CredentialDistributionView[] = [
   {
+    description: '深圳工厂产线烧录',
     distributionId: 'distribution_thermostat_aug_01',
     productId: 'prod_thermostat_01',
     batchId: 'batch_thermostat_20260819_01',
-    distributionRequestId: 'smart-home-aug-thermostat-01',
     requestedQuantity: 2,
     createTime: Date.UTC(2026, 7, 19, 10, 0, 0),
     updateTime: Date.UTC(2026, 7, 19, 10, 0, 0),
@@ -1938,6 +1943,10 @@ const credentials: CredentialRecord[] = [
 const credentialOrders: CredentialOrderView[] = [...seedCredentialOrders];
 const ordersByRequestId = new Map<string, CredentialOrderView>();
 const credentialDistributions: CredentialDistributionView[] = [...seedCredentialDistributions];
+const distributionTokens = new Map(seedCredentialDistributions.map(({ distributionId }) => [distributionId, generateDistributionToken()]));
+const pendingDistributionRequests = new Set<string>();
+// Explicit demo grant for manufacturing:token-view, independent of project role.
+const distributionTokenViewers = new Map([['proj_smart_home', new Set([seedAccount.accountId])]]);
 const credentialExports: CredentialExportTaskView[] = [...seedCredentialExports];
 const preRegistrations: CredentialPreRegistrationView[] = [...seedPreRegistrations];
 const credentialRotations: CredentialRotationTaskView[] = [...seedCredentialRotations];
@@ -2674,20 +2683,23 @@ export const OpenPlatformHandlers = [
   }),
 
   http.post('/api/v1/credential-distributions', async ({ request }) => {
+    let activeKey: string | undefined;
     try {
-      const body = (await request.json()) as { batchId: string; quantity: number; distributionRequestId: string };
+      const body = (await request.json()) as { batchId: string; quantity: number; description?: string | null };
       const { batchId, quantity } = body;
-      const distributionRequestId = body.distributionRequestId?.trim();
-      if (!distributionRequestId || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) {
-        return fail('PARAM_INVALID', '请填写领取单引用及 1 到 10000 之间的整数数量。');
+      if (!batchId || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) {
+        return fail('PARAM_INVALID', '请填写来源订单及 1 到 10000 之间的整数数量。');
       }
-      const existing = credentialDistributions.find((item) => item.distributionRequestId === distributionRequestId);
-      if (existing) {
-        if (existing.batchId !== batchId || existing.requestedQuantity !== quantity) {
-          return fail('PARAM_INVALID', '同一领取单引用使用了不同的订单或数量。');
-        }
-        return HttpResponse.json(ok(existing));
+      if (body.description != null && (typeof body.description !== 'string' || body.description.length > 200)) {
+        return fail('PARAM_INVALID', '领取用途最多 200 个字符。');
       }
+      const key = JSON.stringify([batchId, quantity]);
+      if (pendingDistributionRequests.has(key)) {
+        return HttpResponse.json({ code: apiCode.credentialRequestInProgress, success: false, msg: '相同领取请求正在处理中。', data: null });
+      }
+      activeKey = key;
+      pendingDistributionRequests.add(key);
+      await delay(0);
       const order = credentialOrders.find((item) => item.batchId === batchId);
       if (!order) return fail('BATCH_NOT_FOUND', '凭证订单不存在。', 404);
       const timestamp = Date.now();
@@ -2699,10 +2711,13 @@ export const OpenPlatformHandlers = [
         return fail('PRODUCT_NOT_ELIGIBLE', '当前产品不能领取凭证。', 409);
       }
       const distribution: CredentialDistributionView = {
-        distributionId: newId('distribution'), productId: order.productId, batchId, distributionRequestId,
+        distributionId: newId('distribution'), productId: order.productId, batchId,
+        description: body.description?.trim() || null,
         requestedQuantity: quantity, createTime: timestamp, updateTime: timestamp,
       };
+      const token = generateDistributionToken();
       credentials.push(...issuePickupCredentials(distribution, order.expiresAt));
+      distributionTokens.set(distribution.distributionId, token);
       order.availableCount -= quantity;
       order.allocatedQuantity += quantity;
       order.status = order.availableCount === 0 ? 'EXHAUSTED' : 'AVAILABLE';
@@ -2711,7 +2726,25 @@ export const OpenPlatformHandlers = [
       return HttpResponse.json(ok(distribution), { status: 201 });
     } catch {
       return fail('PARAM_INVALID', '请求内容不是有效 JSON。', 400);
+    } finally {
+      if (activeKey !== undefined) pendingDistributionRequests.delete(activeKey);
     }
+  }),
+
+  http.post('/api/v1/credential-distributions/:distributionId/token', ({ params, request }) => {
+    const accountId = resolveBearerAccountId(request);
+    if (!accountId) return fail('401', '请先登录。', 401);
+    const projectId = request.headers.get('X-Project-Id');
+    if (!projectId || !distributionTokenViewers.get(projectId)?.has(accountId)
+      || !members.some((m) => m.projectId === projectId && m.accountId === accountId && m.membershipStatus === 'ACTIVE')) {
+      return fail('403', '当前账号没有查看领取单 token 的权限。', 403);
+    }
+    const distribution = credentialDistributions.find((item) => item.distributionId === params.distributionId);
+    const token = distribution && distributionTokens.get(distribution.distributionId);
+    if (!distribution || !token || credentialProduct(distribution.productId)?.projectId !== projectId) {
+      return fail('DISTRIBUTION_NOT_FOUND', '领取单不存在。', 404);
+    }
+    return HttpResponse.json(ok(token), { headers: { 'Cache-Control': 'no-store' } });
   }),
 
   http.get('/api/v1/credential-distributions/:distributionId', ({ params }) => {

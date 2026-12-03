@@ -316,9 +316,9 @@ export interface CredentialOrderView {
 
 export interface CredentialDistributionView {
   distributionId: string;
+  description: string | null;
   productId: string;
   batchId: string;
-  distributionRequestId: string;
   requestedQuantity: number;
   createTime: number;
   updateTime: number;
