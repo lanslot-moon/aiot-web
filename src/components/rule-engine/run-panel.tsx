@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ClipboardCheck, FlaskConical, History, ListChecks, Rocket } from 'lucide-react';
+import { ClipboardCheck, FlaskConical, History, Rocket } from 'lucide-react';
 import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -38,7 +38,7 @@ export function RunPanel({
   const [tab, setTab] = useState<Tab>('validate');
   const [issues, setIssues] = useState<Issue[]>();
   const [timeline, setTimeline] = useState(JSON.stringify(samples, null, 2));
-  const [steps, setSteps] = useState<SimulationStep[]>([]);
+  const [steps, setSteps] = useState<SimulationStep[]>();
   const [device, setDevice] = useState('');
   const [deviceFilter, setDeviceFilter] = useState('');
   const [cursor, setCursor] = useState('');
@@ -94,12 +94,8 @@ export function RunPanel({
           onTrace();
         }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b pb-2">
-          <h3 className="flex items-center gap-2 text-sm font-medium">
-            <ListChecks size={17} className="text-(--rule-accent)" />
-            调试与运行
-          </h3>
-          <TabsList variant="line" aria-label="调试与运行" className="max-w-full">
+        <div className="min-w-0 overflow-x-auto border-b">
+          <TabsList variant="line" aria-label="调试与运行" className="w-max">
             {(
               [
                 ['validate', '校验', ClipboardCheck],
@@ -121,7 +117,9 @@ export function RunPanel({
           </p>
         )}
         {tab !== 'history' && dirty && (
-          <p className="text-sm text-muted-foreground">请先保存草稿。</p>
+          <p role="status" className="text-sm text-muted-foreground">
+            请先保存草稿。
+          </p>
         )}
         {tab === 'validate' && (
           <TabsContent value="validate" className="space-y-2 py-2">
@@ -138,7 +136,7 @@ export function RunPanel({
                 })
               }
             >
-              校验草稿
+              {busy ? '正在校验…' : '校验草稿'}
             </Button>
             {issues && !dirty && (
               <div className="text-sm" role="status">
@@ -162,7 +160,7 @@ export function RunPanel({
                 value={timeline}
                 onChange={(e) => {
                   setTimeline(e.target.value);
-                  setSteps([]);
+                  setSteps(undefined);
                   onTrace();
                 }}
               />
@@ -171,7 +169,7 @@ export function RunPanel({
               disabled={dirty || busy}
               onClick={() =>
                 void run(async () => {
-                  setSteps([]);
+                  setSteps(undefined);
                   onTrace();
                   const result = await ruleRequest<{ steps: SimulationStep[] }>(
                     projectId,
@@ -183,18 +181,30 @@ export function RunPanel({
                 })
               }
             >
-              运行试算
+              {busy ? '正在试算…' : '运行试算'}
             </Button>
+            {!dirty && steps?.length === 0 && (
+              <p role="status" className="text-sm text-muted-foreground">
+                试算完成，无执行步骤。
+              </p>
+            )}
             {!dirty &&
-              steps.map((step, i) => (
+              steps?.map((step, i) => (
                 <button
                   key={i}
-                  className="block w-full rounded border px-3 py-2 text-left text-sm hover:bg-muted"
+                  className="grid w-full grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 rounded border px-3 py-2 text-left text-sm hover:bg-muted sm:grid-cols-[minmax(10rem,auto)_1fr_auto]"
                   onClick={() => onTrace(step.decision)}
                 >
-                  {formatDateTime(step.time)} · {step.deadline ? '到期检查' : '设备样本'} ·{' '}
-                  {step.decision.condition?.reason ?? step.decision.condition?.type} ·{' '}
-                  {step.plans.length} 个动作
+                  <span className="col-span-full text-xs tabular-nums text-muted-foreground sm:col-span-1">
+                    {formatDateTime(step.time)}
+                  </span>
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <span className="font-medium">{step.deadline ? '到期检查' : '设备样本'}</span>
+                    <span className="wrap-anywhere text-muted-foreground">
+                      {step.decision.condition?.reason ?? step.decision.condition?.type}
+                    </span>
+                  </span>
+                  <span className="text-xs tabular-nums">{step.plans.length} 个动作</span>
                 </button>
               ))}
           </TabsContent>
@@ -236,8 +246,9 @@ export function RunPanel({
                 key={v.versionId}
                 className="flex items-center justify-between gap-2 border-t py-2 text-sm"
               >
-                <span>
-                  版本 {v.versionNumber} · 草稿修订 {v.draftRevision}
+                <span className="flex flex-wrap items-baseline gap-x-3">
+                  <span className="font-medium">版本 {v.versionNumber}</span>
+                  <span className="text-xs text-muted-foreground">草稿修订 {v.draftRevision}</span>
                 </span>
                 {rule.activeVersionId === v.versionId && rule.status === 'ENABLED' ? (
                   <span>当前生效</span>
@@ -276,6 +287,7 @@ export function RunPanel({
               }}
             >
               <Input
+                className="rule-filter-field"
                 aria-label="设备编号"
                 placeholder="按设备编号筛选"
                 value={device}

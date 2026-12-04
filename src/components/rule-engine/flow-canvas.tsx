@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import {
   Background,
   ConnectionLineType,
@@ -123,7 +123,7 @@ interface Props {
   onNodesChange: OnNodesChange<FlowNode>;
   onEdgesChange: OnEdgesChange<FlowEdge>;
   onConnect: (connection: Connection) => void;
-  onEdit: (id: string) => void;
+  children: ReactNode;
   onArrange: () => void;
   onDropNode: (kind: Exclude<Kind, 'TRIGGER'>, point: { x: number; y: number }) => void;
 }
@@ -136,7 +136,7 @@ export function FlowCanvas({
   onNodesChange,
   onEdgesChange,
   onConnect,
-  onEdit,
+  children,
   onArrange,
   onDropNode,
 }: Props) {
@@ -217,10 +217,6 @@ export function FlowCanvas({
             onConnect={onConnect}
             nodeDragThreshold={4}
             nodeClickDistance={3}
-            onNodeClick={(event, node) => {
-              if (event.target instanceof Element && !event.target.closest('.react-flow__handle'))
-                onEdit(node.id);
-            }}
             isValidConnection={(c) =>
               !!c.sourceHandle &&
               c.source !== c.target &&
@@ -234,6 +230,7 @@ export function FlowCanvas({
             deleteKeyCode={['Delete', 'Backspace']}
           >
             <Background gap={gridSize * 2} size={1} />
+            {children}
             <ArrangeButton onArrange={onArrange} disabled={nodes.length < 2} />
             <Controls
               orientation="horizontal"

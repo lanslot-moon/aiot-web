@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { addEdge, useEdgesState, useNodesState, type Connection } from '@xyflow/react';
+import { addEdge, NodeToolbar, useEdgesState, useNodesState, type Connection } from '@xyflow/react';
 import { Link, useNavigate } from 'react-router';
 import useSWR from 'swr';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
   ChevronDown,
+  Eye,
   GitBranch,
   Pencil,
   Save,
@@ -65,7 +66,7 @@ export function RuleEditor({
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(
     initial.definition.relations.map(graphEdge),
   );
-  const [editing, setEditing] = useState<string>();
+  const [nodeDialog, setNodeDialog] = useState<{ id: string; mode: 'view' | 'edit' }>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -96,7 +97,7 @@ export function RuleEditor({
   const registration = useDraftRegistration(dirty);
   const selected = nodes.find((n) => n.selected);
   const edge = edges.find((e) => e.selected);
-  const current = nodes.find((n) => n.id === editing);
+  const current = nodes.find((n) => n.id === nodeDialog?.id);
   function append(kind: Exclude<Kind, 'TRIGGER'>, drop?: { x: number; y: number }) {
     const nodeId =
       'n_' +
@@ -124,7 +125,7 @@ export function RuleEditor({
       selected: true,
     };
     setNodes((all) => [...all.map((n) => ({ ...n, selected: false })), node]);
-    if (!drop) setEditing(nodeId);
+    if (!drop) setNodeDialog({ id: nodeId, mode: 'edit' });
     setTrace(undefined);
   }
   function connect(c: Connection) {
@@ -135,11 +136,11 @@ export function RuleEditor({
     );
     setTrace(undefined);
   }
-  function remove() {
-    if (selected && selected.deletable !== false) {
-      setNodes((all) => all.filter((n) => n.id !== selected.id));
-      setEdges((all) => all.filter((e) => e.source !== selected.id && e.target !== selected.id));
-    } else if (edge) setEdges((all) => all.filter((e) => e.id !== edge.id));
+  function removeNode(node: FlowNode) {
+    if (node.deletable === false) return;
+    setNodes((all) => all.filter((n) => n.id !== node.id));
+    setEdges((all) => all.filter((e) => e.source !== node.id && e.target !== node.id));
+    setTrace(undefined);
   }
   async function save() {
     setBusy(true);
@@ -224,33 +225,19 @@ export function RuleEditor({
               节点库
               <ChevronDown className="transition-transform group-aria-expanded:rotate-180" />
             </CollapsibleTrigger>
-            <h3 className="text-sm font-medium">编排画布</h3>
             <span className="ml-1 text-xs tabular-nums text-muted-foreground">
               {nodes.length} 节点 · {edges.length} 连线
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="节点工具">
+          {edge && (
             <Button
-              size="icon-sm"
+              size="sm"
               variant="ghost"
-              aria-label="编辑节点"
-              title="编辑节点"
-              disabled={!selected}
-              onClick={() => setEditing(selected?.id)}
+              onClick={() => setEdges((all) => all.filter((e) => e.id !== edge.id))}
             >
-              <Pencil />
+              <Trash2 /> 删除连线
             </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="移除所选"
-              title="移除所选"
-              disabled={(!selected || selected.deletable === false) && !edge}
-              onClick={remove}
-            >
-              <Trash2 />
-            </Button>
-          </div>
+          )}
         </div>
         <div className="flex flex-col sm:flex-row">
           <CollapsibleContent className="shrink-0 sm:w-40">
@@ -258,9 +245,6 @@ export function RuleEditor({
               aria-label="节点库"
               className="flex flex-wrap items-start gap-2 border-b bg-muted/20 p-3 sm:flex-col sm:items-stretch sm:border-r sm:border-b-0"
             >
-              <p className="w-full text-xs leading-5 text-muted-foreground">
-                拖到画布或点击添加。拖动端口连线，单击节点配置。
-              </p>
               {(['CONDITION', 'TRANSFORM', 'ACTION'] as const).map((kind) => {
                 const Icon = toolIcons[kind];
                 return (
@@ -283,6 +267,9 @@ export function RuleEditor({
                   </Button>
                 );
               })}
+              <p className="w-full text-xs leading-5 text-muted-foreground">
+                点击或拖入节点，拖动端口连线。
+              </p>
             </aside>
           </CollapsibleContent>
           <div className="min-w-0 flex-1">
@@ -295,17 +282,38 @@ export function RuleEditor({
               onConnect={connect}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
-              onEdit={setEditing}
               onArrange={() => setNodes(arrangeNodes(nodes, edges))}
-            />
+            >
+              {selected && !selected.dragging && (
+                <NodeToolbar
+                  nodeId={selected.id}
+                  role="group"
+                  aria-label={selected.data.name + '的操作'}
+                  className="nodrag nopan flex gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+                >
+                  <Button size="sm" variant="ghost" onClick={() => setNodeDialog({ id: selected.id, mode: 'view' })}>
+                    <Eye /> 查看
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setNodeDialog({ id: selected.id, mode: 'edit' })}>
+                    <Pencil /> 编辑
+                  </Button>
+                  <Button size="sm" variant="destructive" disabled={selected.deletable === false} onClick={() => removeNode(selected)}>
+                    <Trash2 /> 删除
+                  </Button>
+                </NodeToolbar>
+              )}
+            </FlowCanvas>
           </div>
         </div>
       </Collapsible>
-      {current && (
+      {current && nodeDialog?.mode === 'view' && (
+        <NodeDialog node={current} onClose={() => setNodeDialog(undefined)} />
+      )}
+      {current && nodeDialog?.mode === 'edit' && (
         <NodeDialog
           key={current.id}
           node={current}
-          onClose={() => setEditing(undefined)}
+          onClose={() => setNodeDialog(undefined)}
           onSave={(name, config) => {
             const outputs = ports(config, capabilities);
             if (edges.some((e) => e.source === current.id && !outputs.includes(e.sourceHandle!))) {
@@ -314,7 +322,7 @@ export function RuleEditor({
             setNodes((all) =>
               all.map((n) => (n.id === current.id ? { ...n, data: { name, config } } : n)),
             );
-            setEditing(undefined);
+            setNodeDialog(undefined);
             setTrace(undefined);
           }}
         />

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import useSWR, { SWRConfig } from 'swr';
-import { Plus, Thermometer, Workflow } from 'lucide-react';
+import { Plus, Thermometer } from 'lucide-react';
 import { ProjectWorkspaceShell } from '@/components/open-platform/project-workspace-shell';
 import { BreadcrumbTrail } from '@/layouts/full/shared/breadcrumb/BreadcrumbComp';
 import { useIam } from '@/context/iam-context/identity';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { RuleEditor } from '@/components/rule-engine/rule-editor';
 import { Input } from '@/components/ui/input';
 import {
@@ -70,14 +71,56 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
     );
   }
   return (
-    <section className="grid min-w-0 gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-(--rule-accent)/10 text-(--rule-accent)">
-            <Workflow size={16} />
-          </span>
-          <h2 className="text-sm font-medium">规则引擎</h2>
-        </div>
+    <section className="grid min-w-0 gap-4" aria-label="规则引擎">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <form
+          className="flex min-w-0 flex-auto flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            setQuery({
+              keyword: String(fields.get('keyword')).trim(),
+              status: selectedStatus === 'ALL' ? '' : selectedStatus,
+            });
+            setHistory(['']);
+          }}
+          onReset={() => {
+            setSelectedStatus('ALL');
+            setQuery({ keyword: '', status: '' });
+            setHistory(['']);
+          }}
+        >
+          <Input
+            type="search"
+            name="keyword"
+            maxLength={128}
+            aria-label="规则关键字"
+            placeholder="搜索名称、描述或规则 ID"
+            className="w-full sm:w-80"
+          />
+          <Select
+            value={selectedStatus}
+            items={lifecycleOptions}
+            onValueChange={(value) => setSelectedStatus(value ?? 'ALL')}
+          >
+            <SelectTrigger aria-label="生命周期" className="rule-filter-field">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false} className="min-w-0!">
+              {lifecycleOptions.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button type="submit" size="sm">
+            查询
+          </Button>
+          <Button type="reset" size="sm" variant="outline">
+            重置
+          </Button>
+        </form>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" render={<Link to={base + '/new?example=pump'} />}>
             <Thermometer /> 使用冷却泵示例
@@ -87,54 +130,6 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
           </Button>
         </div>
       </div>
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const fields = new FormData(event.currentTarget);
-          setQuery({
-            keyword: String(fields.get('keyword')).trim(),
-            status: selectedStatus === 'ALL' ? '' : selectedStatus,
-          });
-          setHistory(['']);
-        }}
-        onReset={() => {
-          setSelectedStatus('ALL');
-          setQuery({ keyword: '', status: '' });
-          setHistory(['']);
-        }}
-      >
-        <Input
-          type="search"
-          name="keyword"
-          maxLength={128}
-          aria-label="规则关键字"
-          placeholder="搜索名称、描述或规则 ID"
-          className="w-64 max-w-full"
-        />
-        <Select
-          value={selectedStatus}
-          items={lifecycleOptions}
-          onValueChange={(value) => setSelectedStatus(value ?? 'ALL')}
-        >
-          <SelectTrigger aria-label="生命周期" className="w-32">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="start" alignItemWithTrigger={false} className="min-w-0!">
-            {lifecycleOptions.map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button type="submit" size="sm">
-          查询
-        </Button>
-        <Button type="reset" size="sm" variant="outline">
-          重置
-        </Button>
-      </form>
       <section aria-label="项目规则链" aria-busy={list.isLoading}>
         {list.error ? (
           <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
@@ -173,11 +168,20 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
               },
               {
                 label: '描述',
-                render: (row) => (
-                  <span className="block max-w-72 whitespace-normal break-words">
-                    {row.description || '—'}
-                  </span>
-                ),
+                render: (row) => row.description ? (
+                  <Popover>
+                    <PopoverTrigger
+                      aria-label={`查看「${row.name}」的完整描述`}
+                      className="block max-w-72 cursor-pointer truncate rounded-sm text-left underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      {row.description}
+                    </PopoverTrigger>
+                    <PopoverContent side="top" align="start" aria-label="规则描述"
+                      className="max-w-[calc(100vw-2rem)] whitespace-pre-wrap wrap-anywhere">
+                      {row.description}
+                    </PopoverContent>
+                  </Popover>
+                ) : '—',
               },
               { label: '生命周期', render: (row) => <RuleStatus status={row.status} /> },
               { label: '草稿修订', render: (row) => row.draftRevision },
@@ -195,6 +199,20 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
                   <span className="whitespace-nowrap text-xs text-muted-foreground">
                     {formatDateTime(row.updatedTime)}
                   </span>
+                ),
+              },
+              {
+                label: '操作',
+                render: (row) => (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    nativeButton={false}
+                    aria-label={`查看规则：${row.name}`}
+                    render={<Link to={base + '/' + encodeURIComponent(row.ruleId)} />}
+                  >
+                    查看
+                  </Button>
                 ),
               },
             ]}
@@ -218,7 +236,7 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
             }
           }}
         >
-          <SelectTrigger aria-label="每页条数" className="w-28">
+          <SelectTrigger aria-label="每页条数" className="rule-filter-field">
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="start" alignItemWithTrigger={false} className="min-w-0!">

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
+import { Trash2 } from 'lucide-react';
 import { Field, Input, Choice as ProjectSelect } from '@/components/ota/shared';
 import {
   Select,
@@ -13,15 +14,17 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import type { Json, JsonObject } from '@/api/rule-engine/client';
 import { isObject } from './graph';
+import { ReadOnlyForm } from './form-mode';
 
 type EditorProps = { value: JsonObject; change: (next: JsonObject) => void };
-const ops = {
-  GE: '大于等于 ≥',
-  GT: '大于 >',
-  LE: '小于等于 ≤',
-  LT: '小于 <',
-  EQ: '等于 =',
-  NE: '不等于 ≠',
+type Comparison = { symbol: string; label: string };
+const ops: Record<string, Comparison> = {
+  GE: { symbol: '≥', label: '大于等于' },
+  GT: { symbol: '>', label: '大于' },
+  LE: { symbol: '≤', label: '小于等于' },
+  LT: { symbol: '<', label: '小于' },
+  EQ: { symbol: '=', label: '等于' },
+  NE: { symbol: '≠', label: '不等于' },
 };
 const events: Record<string, string> = {
   'deviceMessage.propertyReport': '属性上报',
@@ -38,6 +41,15 @@ const events: Record<string, string> = {
   'deviceMessage.topologyReport': '拓扑上报',
   'deviceMessage.customMessage': '自定义消息',
 };
+export function FieldValue({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <dl className="min-w-0 space-y-1">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="wrap-anywhere text-sm">{value || '未设置'}</dd>
+    </dl>
+  );
+}
+
 export function TextField({
   label,
   value,
@@ -53,6 +65,7 @@ export function TextField({
   min?: number;
   required?: boolean;
 }) {
+  if (useContext(ReadOnlyForm)) return <FieldValue label={label} value={String(value ?? '')} />;
   return (
     <Field title={label} required={required}>
       <Input
@@ -81,6 +94,7 @@ export function ListField({
   required?: boolean;
 }) {
   const [text, setText] = useState(() => (Array.isArray(value) ? value.join(', ') : ''));
+  if (useContext(ReadOnlyForm)) return <FieldValue label={label} value={text} />;
   return (
     <Field title={label} required={required}>
       <Input
@@ -114,6 +128,8 @@ export function Choice({
   options: Record<string, string>;
   change: (v: string) => void;
 }) {
+  if (useContext(ReadOnlyForm))
+    return <FieldValue label={label} value={options[String(value)] ?? String(value ?? '')} />;
   return (
     <Field title={label}>
       <ProjectSelect
@@ -125,16 +141,22 @@ export function Choice({
     </Field>
   );
 }
-export function TriggerFields({ value, change }: EditorProps) {
+export function TriggerFields({
+  value,
+  change,
+  onTypeChange,
+}: EditorProps & { onTypeChange: (next: JsonObject) => void }) {
+  const readOnly = useContext(ReadOnlyForm);
   const selected = Array.isArray(value.eventTypes) ? value.eventTypes : [];
+  const eventNames = selected.map((key) => events[String(key)] ?? String(key)).join('、');
   return (
-    <>
+    <div className="rule-field-row">
       <Choice
         label="触发方式"
         value={value.type}
         options={{ DOMAIN_EVENT: '设备事件', MANUAL: '手动触发', SCHEDULE: '定时触发' }}
         change={(type) =>
-          change(
+          onTypeChange(
             type === 'DOMAIN_EVENT'
               ? { type, eventTypes: ['deviceMessage.propertyReport'], eventIdentifiers: [] }
               : type === 'MANUAL'
@@ -145,46 +167,59 @@ export function TriggerFields({ value, change }: EditorProps) {
       />
       {value.type === 'DOMAIN_EVENT' && (
         <>
-          <Field title="订阅事件" required>
-            <Select
-              multiple
-              value={selected.filter((key): key is string => typeof key === 'string')}
-              onValueChange={(eventTypes) => change({ ...value, eventTypes })}
-            >
-              <SelectTrigger aria-label="订阅事件" className="w-full min-w-0">
-                <SelectValue className="min-w-0">
-                  <span className="truncate">
-                    {selected.length
-                      ? selected.map((key) => events[String(key)] ?? String(key)).join('、')
-                      : '选择订阅事件'}
-                  </span>
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false} className="max-h-64 rounded-md!">
-                {Object.entries(events).map(([key, text]) => (
-                  <SelectItem key={key} value={key}>
-                    {text}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
+          {readOnly ? (
+            <FieldValue label="订阅事件" value={eventNames} />
+          ) : (
+            <Field title="订阅事件" required>
+              <Select
+                multiple
+                value={selected.filter((key): key is string => typeof key === 'string')}
+                onValueChange={(eventTypes) => change({ ...value, eventTypes })}
+              >
+                <SelectTrigger aria-label="订阅事件" className="w-full min-w-0">
+                  <SelectValue className="min-w-0">
+                    <span className="truncate">{eventNames || '选择订阅事件'}</span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false} className="max-h-64 rounded-md!">
+                  {Object.entries(events).map(([key, text]) => (
+                    <SelectItem key={key} value={key}>
+                      {text}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <ListField
             label="物模型事件标识（可选）"
             value={value.eventIdentifiers}
             change={(eventIdentifiers) => change({ ...value, eventIdentifiers })}
           />
+          {Array.isArray(value.propertyNames) && (
+            <ListField
+              label="属性标识"
+              value={value.propertyNames}
+              change={(propertyNames) => change({ ...value, propertyNames })}
+            />
+          )}
         </>
       )}
-      {value.type === 'MANUAL' && (
-        <Label className="flex items-center justify-between gap-3">
-          允许手动执行
-          <Switch
-            checked={value.allowed === true}
-            onCheckedChange={(allowed) => change({ ...value, allowed })}
-          />
-        </Label>
-      )}
+      {value.type === 'MANUAL' &&
+        (readOnly ? (
+          <FieldValue label="允许手动执行" value={value.allowed ? '已开启' : '已关闭'} />
+        ) : (
+          <Field title="允许手动执行">
+            <Label className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 text-sm font-normal">
+              <span>{value.allowed ? '已开启' : '已关闭'}</span>
+              <Switch
+                aria-label="允许手动执行"
+                checked={value.allowed === true}
+                onCheckedChange={(allowed) => change({ ...value, allowed })}
+              />
+            </Label>
+          </Field>
+        ))}
       {value.type === 'SCHEDULE' && (
         <>
           <TextField
@@ -205,10 +240,25 @@ export function TriggerFields({ value, change }: EditorProps) {
           />
         </>
       )}
-    </>
+    </div>
   );
 }
+function OperatorLabel({ symbol, label }: Comparison) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <span
+        aria-hidden="true"
+        className="inline-grid size-5 shrink-0 place-items-center rounded bg-violet-100 font-mono text-sm font-semibold leading-none text-violet-800 dark:bg-violet-400/15 dark:text-violet-200"
+      >
+        {symbol}
+      </span>
+      <span className="truncate">{label}</span>
+    </span>
+  );
+}
+
 export function PredicateFields({ value, change }: EditorProps) {
+  const readOnly = useContext(ReadOnlyForm);
   const { left, right } = value;
   if (
     !isObject(left) ||
@@ -219,21 +269,40 @@ export function PredicateFields({ value, change }: EditorProps) {
     right.value.type !== 'number' ||
     !Object.prototype.hasOwnProperty.call(ops, String(value.operator))
   )
-    return <p className="text-sm text-muted-foreground">此表达式可在高级配置中编辑。</p>;
+    return <p className="text-sm text-muted-foreground">请切换到 JSON 查看完整表达式。</p>;
   const constant = right.value;
+  const operator = String(value.operator);
+  const selected = <OperatorLabel {...ops[operator]} />;
   return (
-    <>
+    <div className="rule-field-row">
       <TextField
         label="比较字段"
         value={left.path}
         change={(path) => change({ ...value, left: { ...left, path } })}
       />
-      <Choice
-        label="比较方式"
-        value={value.operator}
-        options={ops}
-        change={(operator) => change({ ...value, operator })}
-      />
+      {readOnly ? (
+        <FieldValue label="比较方式" value={selected} />
+      ) : (
+        <Field title="比较方式">
+          <Select
+            value={operator}
+            onValueChange={(next) => {
+              if (next) change({ ...value, operator: next });
+            }}
+          >
+            <SelectTrigger aria-label="比较方式" className="w-full min-w-0">
+              <SelectValue className="min-w-0">{selected}</SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              {Object.entries(ops).map(([key, comparison]) => (
+                <SelectItem key={key} value={key} label={comparison.label}>
+                  <OperatorLabel {...comparison} />
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
       <TextField
         numeric
         label="阈值"
@@ -242,100 +311,235 @@ export function PredicateFields({ value, change }: EditorProps) {
           change({ ...value, right: { ...right, value: { ...constant, value: number } } })
         }
       />
-    </>
+    </div>
   );
 }
-export function MappingFields({ value, change }: EditorProps) {
+
+export function DetectionBranch({
+  branch,
+  state,
+  change,
+}: {
+  branch: 'assertion' | 'recovery';
+  state: Json | undefined;
+  change: (next: JsonObject) => void;
+}) {
+  const label = branch === 'assertion' ? '确认异常' : '确认恢复';
+  if (!isObject(state) || state.stateType !== 'DURATION' || !isObject(state.predicate))
+    return <p className="text-sm">{label}使用自定义配置，请在 JSON 中查看。</p>;
+  return (
+    <fieldset className="grid min-w-0 gap-3 border-t pt-3">
+      <legend className="pr-2 text-sm font-medium">{label}</legend>
+      <PredicateFields
+        value={state.predicate}
+        change={(predicate) => change({ ...state, predicate })}
+      />
+      <div className="rule-field-row">
+        {Object.entries({
+          durationMs: '持续时间（毫秒）',
+          requiredCount: '最少样本数',
+          maxGapMs: '最大间隔（毫秒）',
+        }).map(([key, title]) => (
+          <TextField
+            key={key}
+            numeric
+            min={1}
+            label={title}
+            value={state[key]}
+            change={(v) => change({ ...state, [key]: v })}
+          />
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+const fieldSources: Record<string, string> = {
+  output: '前面节点的输出',
+  sourceEvent: '本次设备上报',
+  enrichment: '补充数据',
+  trigger: '触发信息',
+  window: '窗口统计',
+};
+
+export function CommandPreview({ action }: { action: JsonObject }) {
+  const targets = Array.isArray(action.targets) ? action.targets.join('、') : '';
+  const entries = isObject(action.parameters) ? Object.entries(action.parameters) : [];
+  return (
+    <details className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-medium">指令预览</summary>
+      <div className="mt-2 grid gap-1 border-t pt-2">
+        <p className="wrap-anywhere">
+          向 {targets || '〔待填设备〕'} 调用 {String(action.identifier || '〔待填动作〕')}。
+        </p>
+        {entries.length === 0 && <p>这个调用没有输入参数。</p>}
+        {entries.map(([key, expr]) => {
+          let description = '按配置的表达式计算';
+          if (isObject(expr) && expr.type === 'field')
+            description =
+              (fieldSources[String(expr.source)] ?? String(expr.source)) + '中的 ' + expr.path;
+          if (isObject(expr) && expr.type === 'constant' && isObject(expr.value))
+            description = JSON.stringify(expr.value.value);
+          return (
+            <p key={key} className="wrap-anywhere">
+              <code>{key}</code> 取 {description}
+            </p>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
+export function MappingFields({
+  value,
+  change,
+  command = false,
+}: EditorProps & { command?: boolean }) {
+  const readOnly = useContext(ReadOnlyForm);
+  const nameLabel = command ? '输入参数名' : '字段名称';
   return (
     <div className="grid gap-3">
       {Object.entries(value).map(([key, expr]) => {
         const constant =
           isObject(expr) && expr.type === 'constant' && isObject(expr.value) ? expr.value : null;
         return (
-          <fieldset key={key} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-2">
-            <label className="grid gap-1.5 text-sm">
-              字段名称
-              <Input
-                defaultValue={key}
-                required
-                onChange={(e) => {
-                  const v = e.target.value.trim();
-                  e.target.setCustomValidity(
-                    !v
-                      ? '请输入字段名称'
-                      : v !== key && Object.prototype.hasOwnProperty.call(value, v)
-                        ? '字段名称重复'
-                        : '',
-                  );
-                }}
-                onBlur={(e) => {
-                  const v = e.target.value.trim();
-                  if (v !== key && e.target.validity.valid)
-                    change(
-                      Object.fromEntries(
-                        Object.entries(value).map(([k, x]) => [k === key ? v : k, x]),
-                      ),
-                    );
-                }}
-              />
-            </label>
-            {constant &&
-            isObject(expr) &&
-            (constant.type === 'text' || constant.type === 'number') ? (
-              <>
+          <fieldset key={key} className="flex min-w-0 items-end gap-3 border-b pb-3">
+            <div className="rule-field-row min-w-0 flex-1">
+              {readOnly ? (
+                <FieldValue label={nameLabel} value={key} />
+              ) : (
+                <Field title={nameLabel} required>
+                  <Input
+                    aria-label={nameLabel}
+                    defaultValue={key}
+                    required
+                    onChange={(e) => {
+                      const v = e.target.value.trim();
+                      e.target.setCustomValidity(
+                        !v
+                          ? '请输入字段名称'
+                          : v !== key && Object.prototype.hasOwnProperty.call(value, v)
+                            ? '字段名称重复'
+                            : '',
+                      );
+                    }}
+                    onBlur={(e) => {
+                      const v = e.target.value.trim();
+                      if (v !== key && e.target.validity.valid)
+                        change(
+                          Object.fromEntries(
+                            Object.entries(value).map(([k, x]) => [k === key ? v : k, x]),
+                          ),
+                        );
+                    }}
+                  />
+                </Field>
+              )}
+              {command && (
                 <Choice
-                  label="值类型"
-                  value={constant.type}
-                  options={{ text: '文本', number: '数值' }}
-                  change={(type) =>
+                  label="取值来源"
+                  value={
+                    constant
+                      ? 'constant'
+                      : isObject(expr) && expr.type === 'field'
+                        ? expr.source
+                        : 'custom'
+                  }
+                  options={{
+                    ...(!constant && !(isObject(expr) && expr.type === 'field')
+                      ? { custom: '自定义表达式' }
+                      : {}),
+                    constant: '填写固定值',
+                    ...fieldSources,
+                  }}
+                  change={(source) =>
                     change({
                       ...value,
-                      [key]: { ...expr, value: { type, value: type === 'number' ? 0 : '' } },
+                      [key]:
+                        source === 'constant'
+                          ? { type: 'constant', value: { type: 'text', value: '' } }
+                          : {
+                              type: 'field',
+                              source,
+                              path: isObject(expr) && expr.type === 'field' ? expr.path : '',
+                            },
                     })
                   }
                 />
+              )}
+              {command && isObject(expr) && expr.type === 'field' ? (
                 <TextField
-                  label="写入值"
-                  value={constant.value}
-                  numeric={constant.type === 'number'}
-                  change={(v) =>
-                    change({ ...value, [key]: { ...expr, value: { ...constant, value: v } } })
-                  }
+                  label="来源字段"
+                  value={expr.path}
+                  change={(path) => change({ ...value, [key]: { ...expr, path } })}
                 />
-              </>
-            ) : (
-              <span className="text-sm">此表达式可在高级配置中编辑。</span>
+              ) : constant &&
+                isObject(expr) &&
+                (constant.type === 'text' || constant.type === 'number') ? (
+                <>
+                  <Choice
+                    label="值类型"
+                    value={constant.type}
+                    options={{ text: '文本', number: '数值' }}
+                    change={(type) =>
+                      change({
+                        ...value,
+                        [key]: { ...expr, value: { type, value: type === 'number' ? 0 : '' } },
+                      })
+                    }
+                  />
+                  <TextField
+                    label={command ? '发送的值' : '写入值'}
+                    value={constant.value}
+                    numeric={constant.type === 'number'}
+                    change={(v) =>
+                      change({ ...value, [key]: { ...expr, value: { ...constant, value: v } } })
+                    }
+                  />
+                </>
+              ) : (
+                <span className="text-sm">请切换到 JSON 查看完整表达式。</span>
+              )}
+            </div>
+            {!readOnly && (
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                title={command ? '移除参数' : '移除字段'}
+                aria-label={(command ? '移除参数 ' : '移除字段 ') + key}
+                className="size-9! shrink-0 text-muted-foreground hover:text-destructive max-sm:self-start"
+                onClick={() =>
+                  change(Object.fromEntries(Object.entries(value).filter(([k]) => k !== key)))
+                }
+              >
+                <Trash2 />
+              </Button>
             )}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="self-end justify-self-end"
-              onClick={() =>
-                change(Object.fromEntries(Object.entries(value).filter(([k]) => k !== key)))
-              }
-            >
-              移除字段
-            </Button>
           </fieldset>
         );
       })}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="justify-self-start"
-        onClick={() => {
-          let i = 1;
-          while (Object.prototype.hasOwnProperty.call(value, 'field' + i)) i++;
-          change({
-            ...value,
-            ['field' + i]: { type: 'constant', value: { type: 'text', value: '' } },
-          });
-        }}
-      >
-        添加字段
-      </Button>
+      {readOnly && !Object.keys(value).length && (
+        <p className="text-sm text-muted-foreground">{command ? '无输入参数' : '无输出字段'}</p>
+      )}
+      {!readOnly && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="justify-self-start"
+          onClick={() => {
+            let i = 1;
+            while (Object.prototype.hasOwnProperty.call(value, 'field' + i)) i++;
+            change({
+              ...value,
+              ['field' + i]: { type: 'constant', value: { type: 'text', value: '' } },
+            });
+          }}
+        >
+          {command ? '添加输入参数' : '添加字段'}
+        </Button>
+      )}
     </div>
   );
 }

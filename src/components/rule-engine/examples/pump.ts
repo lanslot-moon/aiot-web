@@ -2,7 +2,8 @@ import type { Draft } from '@/api/rule-engine/client';
 
 const pump: Draft = {
   name: '冷却泵高温监测',
-  description: '泵温达到 80°C 并持续一分钟确认高温，降到 72°C 并持续半分钟确认恢复。',
+  description:
+    '确认高温或恢复后，调用泵的指示灯动作。设备 ID 和 setIndicator 指令为示例值，发布前请按实际物模型配置。',
   definition: {
     settings: {
       definitionVersion: 2,
@@ -40,6 +41,7 @@ const pump: Draft = {
             type: 'DOMAIN_EVENT',
             eventTypes: ['deviceMessage.propertyReport'],
             eventIdentifiers: [],
+            propertyNames: ['temperature'],
           },
         },
       },
@@ -147,6 +149,39 @@ const pump: Draft = {
           },
         },
       },
+      {
+        nodeId: 'indicator',
+        name: '设置泵状态指示灯',
+        x: 944,
+        y: 112,
+        config: {
+          kind: 'ACTION',
+          action: {
+            type: 'DEVICE_COMMAND',
+            actionId: 'set-indicator',
+            targets: ['pump-01'],
+            identifier: 'setIndicator',
+            parameters: {
+              status: {
+                type: 'field',
+                source: 'output',
+                path: 'pumpStatus',
+              },
+            },
+            common: {
+              timeoutMs: 3000,
+              delayMs: 0,
+              expiresAfterMs: 60000,
+              retryPolicy: {
+                maxAttempts: 1,
+                initialBackoffMs: 1000,
+                maxBackoffMs: 1000,
+                retryUncertain: false,
+              },
+            },
+          },
+        },
+      },
     ],
     relations: [
       {
@@ -163,6 +198,16 @@ const pump: Draft = {
         fromNodeId: 'temperature',
         fromPort: 'RESOLVE',
         toNodeId: 'recovered',
+      },
+      {
+        fromNodeId: 'high',
+        fromPort: 'NEXT',
+        toNodeId: 'indicator',
+      },
+      {
+        fromNodeId: 'recovered',
+        fromPort: 'NEXT',
+        toNodeId: 'indicator',
       },
     ],
   },
