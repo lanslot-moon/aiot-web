@@ -1,5 +1,6 @@
 {
   "deviceId": "pump-01",
+  "productId": "pump-color",
   "startTime": 1800000000000,
   "endTime": 1800000120000,
   "samples": [

@@ -266,20 +266,34 @@ export function PredicateFields({ value, change }: EditorProps) {
     !isObject(right) ||
     right.type !== 'constant' ||
     !isObject(right.value) ||
-    right.value.type !== 'number' ||
+    !['text', 'number'].includes(String(right.value.type)) ||
     !Object.prototype.hasOwnProperty.call(ops, String(value.operator))
   )
     return <p className="text-sm text-muted-foreground">请切换到 JSON 查看完整表达式。</p>;
   const constant = right.value;
+  const identityField = left.source === 'trigger' && (left.path === 'deviceId' || left.path === 'productId');
   const operator = String(value.operator);
   const selected = <OperatorLabel {...ops[operator]} />;
   return (
     <div className="rule-field-row">
-      <TextField
+      {(left.source === 'sourceEvent' || identityField) && (
+        <Choice label="比较来源" value={identityField ? String(left.path) : 'property'}
+          options={{ property: '设备上报字段', deviceId: '上报设备 ID', productId: '上报产品 ID' }}
+          change={(source) => {
+            const identity = source !== 'property';
+            change({
+              ...value, operator: identity ? 'EQ' : 'GE',
+              left: { type: 'field', source: identity ? 'trigger' : 'sourceEvent', path: identity ? source : 'temperature' },
+              right: { type: 'constant', value: identity ? { type: 'text', value: '' } : { type: 'number', value: 80 } },
+            });
+          }}
+        />
+      )}
+      {!identityField && <TextField
         label="比较字段"
         value={left.path}
         change={(path) => change({ ...value, left: { ...left, path } })}
-      />
+      />}
       {readOnly ? (
         <FieldValue label="比较方式" value={selected} />
       ) : (
@@ -294,7 +308,7 @@ export function PredicateFields({ value, change }: EditorProps) {
               <SelectValue className="min-w-0">{selected}</SelectValue>
             </SelectTrigger>
             <SelectContent align="start" alignItemWithTrigger={false}>
-              {Object.entries(ops).map(([key, comparison]) => (
+              {Object.entries(constant.type === 'text' ? { EQ: ops.EQ, NE: ops.NE } : ops).map(([key, comparison]) => (
                 <SelectItem key={key} value={key} label={comparison.label}>
                   <OperatorLabel {...comparison} />
                 </SelectItem>
@@ -304,8 +318,8 @@ export function PredicateFields({ value, change }: EditorProps) {
         </Field>
       )}
       <TextField
-        numeric
-        label="阈值"
+        numeric={constant.type === 'number'}
+        label={constant.type === 'number' ? '阈值' : left.path === 'deviceId' ? '设备 ID' : left.path === 'productId' ? '产品 ID' : '比较值'}
         value={constant.value}
         change={(number) =>
           change({ ...value, right: { ...right, value: { ...constant, value: number } } })
@@ -362,7 +376,7 @@ const fieldSources: Record<string, string> = {
 };
 
 export function CommandPreview({ action }: { action: JsonObject }) {
-  const targets = Array.isArray(action.targets) ? action.targets.join('、') : '';
+  const targets = action.sourceProductId ? '本次上报设备（' + action.sourceProductId + '）' : Array.isArray(action.targets) ? action.targets.join('、') : '';
   const entries = isObject(action.parameters) ? Object.entries(action.parameters) : [];
   return (
     <details className="rounded-lg bg-muted/40 px-3 py-2 text-sm">

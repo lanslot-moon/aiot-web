@@ -23,7 +23,7 @@ import { GitBranch, Play, SlidersHorizontal, WandSparkles, Zap } from 'lucide-re
 import { SmartEdgeProvider, SmartSmoothStepEdge } from '@tisoap/react-flow-smart-edge';
 import { Button } from '@/components/ui/button';
 import type { Capabilities, Decision, Kind } from '@/api/rule-engine/client';
-import { kinds, portLabels, ports, type FlowEdge, type FlowNode } from './graph';
+import { kinds, nodeSummary, portLabels, ports, type FlowEdge, type FlowNode } from './graph';
 import { cardSize, gridSize } from './layout';
 import '@xyflow/react/dist/style.css';
 import './workspace.css';
@@ -40,6 +40,7 @@ function RuleCard({ id, data }: NodeProps<FlowNode>) {
     updateHandles(id);
   }, [id, signature, updateHandles]);
   const Icon = icons[data.config.kind];
+  const summary = nodeSummary(data.config) || id;
   return (
     <div className="rule-node" data-kind={data.config.kind} style={cardSize}>
       {data.config.kind !== 'TRIGGER' && (
@@ -54,8 +55,8 @@ function RuleCard({ id, data }: NodeProps<FlowNode>) {
       <strong className="mt-1 block truncate text-sm font-medium" title={data.name}>
         {data.name}
       </strong>
-      <span className="block truncate font-mono text-xs text-muted-foreground" title={id}>
-        {id}
+      <span className="block truncate font-mono text-xs text-muted-foreground" title={summary}>
+        {summary}
       </span>
       {outputs.map((port, index) => {
         const top = outputs.length === 1 ? '50%' : index === 0 ? '25%' : '75%';

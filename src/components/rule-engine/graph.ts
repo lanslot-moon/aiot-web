@@ -40,6 +40,7 @@ export function preset(example: boolean): Draft {
     draft.description = '';
     draft.definition.nodes = [{ ...draft.definition.nodes[0], name: '设备属性上报' }];
     draft.definition.relations = [];
+    draft.definition.settings.effectivePeriod = { startsAt: null, endsAt: null, daysOfWeek: [], dailyWindows: [], zoneId: 'Asia/Shanghai' };
     draft.definition.settings.scope = {
       productIds: [],
       deviceIds: [],
@@ -62,6 +63,31 @@ export function ports(config: NodeConfig, capabilities?: Capabilities) {
   const supported = capabilities?.nodePorts?.[phase ? 'DETECTION' : config.kind];
   return supported ? defaults.filter((port) => supported.includes(port)) : defaults;
 }
+const comparisonSymbols: Record<string, string> = { EQ: '=', NE: '≠', GE: '≥', GT: '>', LE: '≤', LT: '<' };
+
+function predicateLabel(predicate: JsonObject) {
+  const { left, operator, right } = predicate;
+  if (!isObject(left) || !isObject(right) || !isObject(right.value) || right.type !== 'constant' || left.type !== 'field') return '';
+  const field = left.source === 'trigger' && left.path === 'deviceId' ? '上报设备' : left.source === 'trigger' && left.path === 'productId' ? '上报产品' : left.path;
+  return [field, comparisonSymbols[String(operator)] ?? operator, right.value.value].join(' ');
+}
+
+export function nodeSummary(config: NodeConfig): string {
+  const { trigger, condition, transform, action } = config;
+  if (isObject(action) && action.sourceProductId) return action.sourceProductId + ' · 本次上报设备 → ' + action.identifier;
+  if (isObject(action) && Array.isArray(action.targets)) return action.targets.join('、') + ' → ' + action.identifier;
+  if (isObject(trigger) && Array.isArray(trigger.eventTypes)) return [...trigger.eventTypes, ...(Array.isArray(trigger.propertyNames) ? trigger.propertyNames : [])].join(' · ');
+  if (isObject(condition)) {
+    if (condition.type === 'predicate') return predicateLabel(condition);
+    if (condition.type === 'detection' && isObject(condition.assertion) && isObject(condition.assertion.predicate))
+      return [predicateLabel(condition.assertion.predicate), condition.assertion.durationMs ? Number(condition.assertion.durationMs) / 1000 + ' 秒' : ''].filter(Boolean).join(' · ');
+  }
+  if (isObject(transform) && isObject(transform.mappings)) return Object.entries(transform.mappings).map(([key, expr]) =>
+    isObject(expr) && isObject(expr.value) && expr.type === 'constant' ? key + ' = ' + expr.value.value : key
+  ).join('，');
+  return '';
+}
+
 export function graphNodes(definition: Definition): FlowNode[] {
   return definition.nodes.map(({ nodeId, name, config, x, y }) => ({
     id: nodeId,
