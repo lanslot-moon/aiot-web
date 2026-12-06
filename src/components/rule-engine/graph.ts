@@ -1,3 +1,4 @@
+import { GitBranch, Globe, Play, SlidersHorizontal, Zap } from 'lucide-react';
 import type { Edge, Node } from '@xyflow/react';
 import type {
   Capabilities,
@@ -10,12 +11,21 @@ import type {
 } from '@/api/rule-engine/client';
 import pump from './examples/pump';
 
-export const kinds: Record<Kind, string> = {
+export type EditorKind = Kind | 'HTTP';
+export const addableKinds = ['CONDITION', 'TRANSFORM', 'ACTION', 'HTTP'] as const;
+export const nodeIcons = { TRIGGER: Play, CONDITION: GitBranch, TRANSFORM: SlidersHorizontal, ACTION: Zap, HTTP: Globe };
+export const kinds: Record<EditorKind, string> = {
   TRIGGER: '触发入口',
   CONDITION: '条件判断',
   TRANSFORM: '字段转换',
   ACTION: '执行动作',
+  HTTP: '自定义节点',
 };
+export function editorKind(config: NodeConfig): EditorKind {
+  return config.kind === 'ACTION' && isObject(config.action) && config.action.type === 'HTTP_REQUEST'
+    ? 'HTTP'
+    : config.kind;
+}
 export const portLabels: Record<string, string> = {
   NEXT: '下一步',
   TRUE: '满足',
@@ -74,7 +84,8 @@ function predicateLabel(predicate: JsonObject) {
 
 export function nodeSummary(config: NodeConfig): string {
   const { trigger, condition, transform, action } = config;
-  if (isObject(action) && action.sourceProductId) return action.sourceProductId + ' · 本次上报设备 → ' + action.identifier;
+  if (isObject(action) && action.type === 'HTTP_REQUEST') return [action.method, action.relativePath].filter(Boolean).join(' ');
+  if (isObject(action) && action.sourceProductId != null) return '本次上报设备 → ' + action.identifier;
   if (isObject(action) && Array.isArray(action.targets)) return action.targets.join('、') + ' → ' + action.identifier;
   if (isObject(trigger) && Array.isArray(trigger.eventTypes)) return [...trigger.eventTypes, ...(Array.isArray(trigger.propertyNames) ? trigger.propertyNames : [])].join(' · ');
   if (isObject(condition)) {
@@ -129,7 +140,7 @@ export function definitionFromGraph(
   };
 }
 
-export function newConfig(kind: Exclude<Kind, 'TRIGGER'>, actionId: string): NodeConfig {
+export function newConfig(kind: Exclude<EditorKind, 'TRIGGER'>, actionId: string): NodeConfig {
   if (kind === 'CONDITION')
     return {
       kind,
@@ -149,13 +160,12 @@ export function newConfig(kind: Exclude<Kind, 'TRIGGER'>, actionId: string): Nod
       },
     };
   return {
-    kind,
+    kind: 'ACTION',
     action: {
-      type: 'DEVICE_COMMAND',
+      ...(kind === 'HTTP'
+        ? { type: 'HTTP_REQUEST', connectionId: '', method: 'POST', relativePath: '', body: {} }
+        : { type: 'DEVICE_COMMAND', targets: [], identifier: '', parameters: {} }),
       actionId,
-      targets: [],
-      identifier: '',
-      parameters: {},
       common: {
         timeoutMs: 3000,
         delayMs: 0,

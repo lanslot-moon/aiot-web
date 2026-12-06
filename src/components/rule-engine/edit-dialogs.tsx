@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { Box, Braces, ChevronRight, Cpu, GitBranch, Layers, List, Play, Plus, Settings2, SlidersHorizontal, X, Zap } from 'lucide-react';
+import { Box, Braces, ChevronRight, Cpu, Layers, List, Plus, Settings2, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { InputGroup, InputGroupInput } from '@/components/ui/input-group';
 import { Button } from '@/components/ui/button';
@@ -9,15 +9,15 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
+import { ActionFields } from './action-fields';
+import { validateAction } from './action-config';
 import { ReadOnlyForm } from './form-mode';
 import type { Draft, JsonObject, NodeConfig } from '@/api/rule-engine/client';
-import { durationConfig, isObject, kinds, newConfig, parseObject, type FlowNode } from './graph';
+import { durationConfig, editorKind, nodeIcons, isObject, kinds, newConfig, parseObject, type FlowNode } from './graph';
 import {
   Choice,
   FieldValue,
-  CommandPreview,
   DetectionBranch,
-  ListField,
   MappingFields,
   PredicateFields,
   TextField,
@@ -46,10 +46,18 @@ function ConfigDialog({
   onClose: () => void;
 }) {
   const formId = useId();
-  const kind = node?.data.config.kind;
-  const Icon = kind
-    ? { TRIGGER: Play, CONDITION: GitBranch, TRANSFORM: SlidersHorizontal, ACTION: Zap }[kind]
-    : Settings2;
+  const kind = node && editorKind(node.data.config);
+  const Icon = kind ? nodeIcons[kind] : Settings2;
+  function checkNodeType(config: JsonObject) {
+    if (!node) return;
+    const original = node.data.config;
+    const actionTypeChanged = original.kind === 'ACTION' && (
+      !isObject(config.action) || !isObject(original.action) || config.action.type !== original.action.type
+    );
+    if (config.kind !== original.kind || actionTypeChanged) {
+      throw new Error('请保留当前节点类型。如需其他类型，请从节点库添加。');
+    }
+  }
   const [config, setConfig] = useState(initial);
   const [source, setSource] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -58,7 +66,9 @@ function ConfigDialog({
     try {
       if (source === null) setSource(JSON.stringify(config, null, 2));
       else {
-        setConfig(parseObject(source));
+        const parsed = parseObject(source);
+        checkNodeType(parsed);
+        setConfig(parsed);
         setSource(null);
       }
       setError('');
@@ -76,6 +86,7 @@ function ConfigDialog({
       <DialogContent
         className="rule-dialog flex! max-w-none! gap-0! rounded-xl! p-0!"
         data-kind={kind}
+        data-mode={onApply ? 'edit' : 'view'}
       >
         <header className="rule-dialog-header">
           <span className="rule-dialog-icon">
@@ -99,7 +110,9 @@ function ConfigDialog({
           onSubmit={(e) => {
             e.preventDefault();
             try {
-              onApply?.(source === null ? config : parseObject(source));
+              const next = source === null ? config : parseObject(source);
+              checkNodeType(next);
+              onApply?.(next);
             } catch (err) {
               setError(err instanceof Error ? err.message : '配置无效');
             }
@@ -167,42 +180,39 @@ function ConfigDialog({
 }
 
 export function NodeDialog({
+  projectId,
+  outputFields,
   node,
   onSave,
   onClose,
 }: {
+  projectId: string;
+  outputFields: string[];
   node: FlowNode;
   onSave?: (name: string, config: NodeConfig) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(node.data.name);
   const kind = node.data.config.kind;
+  const label = kinds[editorKind(node.data.config)];
   const triggerDrafts = useRef(new Map<string, JsonObject>());
   return (
     <ConfigDialog
-      title={onSave ? '编辑' + kinds[kind] : kinds[kind] + '详情'}
+      title={onSave ? '编辑' + label : label + '详情'}
       node={node}
       initial={node.data.config}
       onClose={onClose}
       onApply={
         onSave &&
         ((config) => {
-          if (!name.trim() || config.kind !== kind)
-            throw new Error('请填写节点名称并保留节点类型。');
+          if (!name.trim()) throw new Error('请填写节点名称。');
           if (
             isObject(config.trigger) &&
             config.trigger.type === 'DOMAIN_EVENT' &&
             (!Array.isArray(config.trigger.eventTypes) || !config.trigger.eventTypes.length)
           )
             throw new Error('请至少选择一个订阅事件。');
-          if (
-            isObject(config.action) &&
-            config.action.type === 'DEVICE_COMMAND' &&
-            (config.action.sourceProductId != null
-              ? !String(config.action.sourceProductId).trim() || (Array.isArray(config.action.targets) && config.action.targets.length > 0)
-              : !Array.isArray(config.action.targets) || !config.action.targets.length)
-          )
-            throw new Error('请选择固定目标设备，或填写本次上报设备所属产品。');
+          if (kind === 'ACTION') validateAction(config.action);
           if (
             isObject(config.transform) &&
             config.transform.type === 'mapping' &&
@@ -234,8 +244,8 @@ export function NodeDialog({
         if (kind === 'CONDITION' && isObject(condition))
           return (
             <>
-              <div className="rule-field-row">
-                {nameField}
+              <div className="rule-condition-row">
+                <div className="rule-condition-name">{nameField}</div>
                 <Choice
                   label="判断模式"
                   value={condition.type}
@@ -284,55 +294,9 @@ export function NodeDialog({
               />
             </>
           );
-        if (kind === 'ACTION' && isObject(action) && action.type === 'DEVICE_COMMAND')
-          return (
-            <>
-              <div className="rule-field-row">
-                {nameField}
-                <Choice
-                  label="下发给"
-                  value={action.sourceProductId != null ? 'source' : 'fixed'}
-                  options={{ fixed: '指定设备', source: '本次上报设备' }}
-                  change={(mode) => change({ ...config, action: { ...action, targets: [], sourceProductId: mode === 'source' ? '' : null } })}
-                />
-                {action.sourceProductId != null ? (
-                  <TextField
-                    label="上报产品 ID"
-                    value={action.sourceProductId}
-                    change={(sourceProductId) => change({ ...config, action: { ...action, sourceProductId } })}
-                  />
-                ) : <ListField
-                  required
-                  label="目标设备 ID"
-                  value={action.targets}
-                  change={(targets) => change({ ...config, action: { ...action, targets } })}
-                />}
-                <TextField
-                  label="物模型动作标识符"
-                  value={action.identifier}
-                  change={(identifier) => change({ ...config, action: { ...action, identifier } })}
-                />
-              </div>
-              {isObject(action.parameters) && (
-                <section className="grid gap-2 border-t pt-4">
-                  <h4 className="text-sm font-medium">输入参数</h4>
-                  <MappingFields
-                    command
-                    value={action.parameters}
-                    change={(parameters) =>
-                      change({ ...config, action: { ...action, parameters } })
-                    }
-                  />
-                </section>
-              )}
-              {onSave && (
-                <p className="text-xs text-muted-foreground">
-                  动作标识符和参数名须与目标设备所属产品的物模型一致。
-                </p>
-              )}
-              <CommandPreview action={action} />
-            </>
-          );
+        if (kind === 'ACTION' && isObject(action))
+          return <ActionFields outputFields={outputFields} projectId={projectId} action={action}
+            nameField={nameField} change={(next) => change({ ...config, action: next })} />;
         return (
           <>
             <div className="rule-node-field">{nameField}</div>

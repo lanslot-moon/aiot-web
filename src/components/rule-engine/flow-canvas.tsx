@@ -19,17 +19,17 @@ import type {
   OnEdgesChange,
   OnNodesChange,
 } from '@xyflow/react';
-import { GitBranch, Play, SlidersHorizontal, WandSparkles, Zap } from 'lucide-react';
+import { WandSparkles } from 'lucide-react';
 import { SmartEdgeProvider, SmartSmoothStepEdge } from '@tisoap/react-flow-smart-edge';
 import { Button } from '@/components/ui/button';
-import type { Capabilities, Decision, Kind } from '@/api/rule-engine/client';
-import { kinds, nodeSummary, portLabels, ports, type FlowEdge, type FlowNode } from './graph';
+import type { Capabilities, Decision } from '@/api/rule-engine/client';
+import { addableKinds, editorKind, kinds, nodeIcons, type EditorKind, nodeSummary, portLabels, ports, type FlowEdge, type FlowNode } from './graph';
 import { cardSize, gridSize } from './layout';
 import '@xyflow/react/dist/style.css';
 import './workspace.css';
 
 const Catalog = createContext<Capabilities | undefined>(undefined);
-const icons = { TRIGGER: Play, CONDITION: GitBranch, TRANSFORM: SlidersHorizontal, ACTION: Zap };
+
 
 function RuleCard({ id, data }: NodeProps<FlowNode>) {
   const catalog = useContext(Catalog);
@@ -39,10 +39,11 @@ function RuleCard({ id, data }: NodeProps<FlowNode>) {
   useEffect(() => {
     updateHandles(id);
   }, [id, signature, updateHandles]);
-  const Icon = icons[data.config.kind];
+  const kind = editorKind(data.config);
+  const Icon = nodeIcons[kind];
   const summary = nodeSummary(data.config) || id;
   return (
-    <div className="rule-node" data-kind={data.config.kind} style={cardSize}>
+    <div className="rule-node" data-kind={kind} style={cardSize}>
       {data.config.kind !== 'TRIGGER' && (
         <Handle type="target" position={Position.Left} aria-label="输入" />
       )}
@@ -50,7 +51,7 @@ function RuleCard({ id, data }: NodeProps<FlowNode>) {
         <span className="rule-node-icon">
           <Icon size={14} strokeWidth={1.8} />
         </span>
-        {kinds[data.config.kind]}
+        {kinds[kind]}
       </div>
       <strong className="mt-1 block truncate text-sm font-medium" title={data.name}>
         {data.name}
@@ -126,7 +127,7 @@ interface Props {
   onConnect: (connection: Connection) => void;
   children: ReactNode;
   onArrange: () => void;
-  onDropNode: (kind: Exclude<Kind, 'TRIGGER'>, point: { x: number; y: number }) => void;
+  onDropNode: (kind: Exclude<EditorKind, 'TRIGGER'>, point: { x: number; y: number }) => void;
 }
 
 export function FlowCanvas({
@@ -190,12 +191,8 @@ export function FlowCanvas({
               }
             }}
             onDrop={(event) => {
-              const kind = event.dataTransfer.getData('application/x-rule-node');
-              if (
-                !flow.current ||
-                (kind !== 'CONDITION' && kind !== 'TRANSFORM' && kind !== 'ACTION')
-              )
-                return;
+              const kind = addableKinds.find((value) => value === event.dataTransfer.getData('application/x-rule-node'));
+              if (!flow.current || !kind) return;
               event.preventDefault();
               onDropNode(
                 kind,
@@ -244,7 +241,7 @@ export function FlowCanvas({
               zoomable
               nodeBorderRadius={3}
               nodeColor={(node) =>
-                'var(--rule-' + (node as FlowNode).data.config.kind.toLowerCase() + ')'
+                'var(--rule-' + editorKind((node as FlowNode).data.config).toLowerCase() + ')'
               }
             />
           </ReactFlow>

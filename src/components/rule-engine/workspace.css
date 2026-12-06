@@ -4,6 +4,7 @@
   --rule-condition: #6750ac;
   --rule-transform: #986513;
   --rule-action: #137762;
+  --rule-http: #225f92;
   --rule-alert: #a04c29;
   --rule-trace: #15795d;
   --rule-wire: #7c8aa1;
@@ -17,6 +18,7 @@
   --rule-condition: #c2a9ff;
   --rule-transform: #e9bd71;
   --rule-action: #75d9bd;
+  --rule-http: #99c6ff;
   --rule-alert: #f0ab88;
   --rule-trace: #67d5af;
   --rule-wire: #92a2bd;
@@ -88,6 +90,9 @@
 }
 .rule-workspace [data-kind='TRANSFORM'] {
   --node-ink: var(--rule-transform);
+}
+.rule-workspace [data-kind='HTTP'] {
+  --node-ink: var(--rule-http);
 }
 .rule-workspace [data-kind='ACTION'] {
   --node-ink: var(--rule-action);
@@ -194,16 +199,25 @@
   color-scheme: dark;
 }
 .rule-dialog[data-kind='CONDITION'] {
-  --dialog-width: 33.5rem;
+  --condition-column-width: 8.75rem;
+  --dialog-width: calc(4 * var(--condition-column-width) + 3 * var(--rule-field-column-gap) + 2 * var(--dialog-pad) + 2px);
   --icon-color: light-dark(#7754a4, #c7afe8);
 }
 .rule-dialog[data-kind='TRANSFORM'] {
   --dialog-width: 37rem;
   --icon-color: light-dark(#946317, #e8be74);
 }
+.rule-dialog[data-kind='HTTP'] {
+  --dialog-width: 47.5rem;
+  --icon-color: light-dark(#225f92, #99c6ff);
+}
 .rule-dialog[data-kind='ACTION'] {
   --dialog-width: 47.5rem;
   --icon-color: light-dark(#227665, #86cfbc);
+}
+.rule-dialog[data-kind='ACTION'][data-mode='edit'] {
+  /* Three input columns, plus the delete button (2.25rem) and its gap (0.75rem). */
+  --dialog-width: calc(3 * var(--rule-field-width) + 2 * var(--rule-field-column-gap) + 3rem + 2 * var(--dialog-pad));
 }
 .rule-dialog-header,
 .rule-dialog-footer {
@@ -288,7 +302,26 @@
   align-items: start;
   gap: 0.875rem var(--rule-field-column-gap);
 }
+.rule-action-http-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, 9rem);
+  align-items: start;
+  gap: .875rem var(--rule-field-column-gap);
+}
+@media (max-width: 639px) {
+  .rule-action-http-row { grid-template-columns: minmax(0, 1fr); }
+}
+.rule-condition-row {
+  display: grid;
+  grid-template-columns: repeat(4, var(--condition-column-width));
+  align-items: start;
+  column-gap: var(--rule-field-column-gap);
+}
+.rule-condition-name {
+  grid-column: span 2;
+}
 @media (min-width: 640px) {
+  .rule-dialog[data-kind='ACTION'][data-mode='edit'] .rule-node-field,
   .rule-dialog[data-kind='TRANSFORM'] .rule-node-field {
     width: min(100%, calc(2 * var(--rule-field-width) + var(--rule-field-column-gap)));
   }

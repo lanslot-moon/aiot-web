@@ -54,6 +54,7 @@ export function TextField({
   label,
   value,
   change,
+  placeholder,
   numeric = false,
   min,
   required = true,
@@ -61,6 +62,7 @@ export function TextField({
   label: string;
   value: Json | undefined;
   change: (v: string | number | null) => void;
+  placeholder?: string;
   numeric?: boolean;
   min?: number;
   required?: boolean;
@@ -72,6 +74,7 @@ export function TextField({
         aria-label={label}
         required={required}
         type={numeric ? 'number' : 'text'}
+        placeholder={placeholder}
         min={min}
         step={numeric && min === undefined ? 'any' : undefined}
         value={typeof value === 'string' || typeof value === 'number' ? value : ''}
@@ -275,7 +278,7 @@ export function PredicateFields({ value, change }: EditorProps) {
   const operator = String(value.operator);
   const selected = <OperatorLabel {...ops[operator]} />;
   return (
-    <div className="rule-field-row">
+    <div className="rule-condition-row">
       {(left.source === 'sourceEvent' || identityField) && (
         <Choice label="比较来源" value={identityField ? String(left.path) : 'property'}
           options={{ property: '设备上报字段', deviceId: '上报设备 ID', productId: '上报产品 ID' }}
@@ -348,7 +351,7 @@ export function DetectionBranch({
         value={state.predicate}
         change={(predicate) => change({ ...state, predicate })}
       />
-      <div className="rule-field-row">
+      <div className="rule-condition-row">
         {Object.entries({
           durationMs: '持续时间（毫秒）',
           requiredCount: '最少样本数',
@@ -375,8 +378,36 @@ const fieldSources: Record<string, string> = {
   window: '窗口统计',
 };
 
+const triggerFields = { deviceId: '上报设备 ID', productId: '上报产品 ID', eventType: '事件类型', eventIdentifier: '物模型事件标识' };
+const windowFields = { startTime: '窗口开始时间', endTime: '窗口结束时间', count: '样本数', value: '统计值' };
+
+function knownFields(source: string, outputs: string[]): Record<string, string> | undefined {
+  if (source === 'trigger') return triggerFields;
+  if (source === 'window') return windowFields;
+  if (source === 'output') return Object.fromEntries(outputs.map(key => [key, key]));
+}
+
+function MappedField({ expression, outputs, change }: {
+  expression: JsonObject; outputs: string[]; change: (path: string | number | null) => void;
+}) {
+  const options = knownFields(String(expression.source), outputs);
+  const readOnly = useContext(ReadOnlyForm);
+  if (!options) return <TextField label="来源字段" value={expression.path} change={change} />;
+  const path = String(expression.path ?? '');
+  if (readOnly) return <FieldValue label="来源字段" value={options[path] ?? path} />;
+  return <Field title="来源字段" required>
+    <ProjectSelect label="来源字段" value={path || null} required
+      placeholder={Object.keys(options).length ? '选择字段' : '暂无可用字段'}
+      options={Object.entries(options).map(([value, label]) => ({ value, label }))} onValueChange={change} />
+    {expression.source === 'output' && !outputs.length &&
+      <p className="mt-1 text-xs text-muted-foreground">当前上游路径没有共同的输出字段。</p>}
+    {path && !Object.prototype.hasOwnProperty.call(options, path) &&
+      <p className="mt-1 text-xs text-muted-foreground">已有映射：{path}。请核对该字段是否可用。</p>}
+  </Field>;
+}
+
 export function CommandPreview({ action }: { action: JsonObject }) {
-  const targets = action.sourceProductId ? '本次上报设备（' + action.sourceProductId + '）' : Array.isArray(action.targets) ? action.targets.join('、') : '';
+  const targets = action.sourceProductId != null ? '本次上报设备' : Array.isArray(action.targets) ? action.targets.join('、') : '';
   const entries = isObject(action.parameters) ? Object.entries(action.parameters) : [];
   return (
     <details className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
@@ -408,7 +439,8 @@ export function MappingFields({
   value,
   change,
   command = false,
-}: EditorProps & { command?: boolean }) {
+  outputFields = [],
+}: EditorProps & { command?: boolean; outputFields?: string[] }) {
   const readOnly = useContext(ReadOnlyForm);
   const nameLabel = command ? '输入参数名' : '字段名称';
   return (
@@ -475,41 +507,41 @@ export function MappingFields({
                           : {
                               type: 'field',
                               source,
-                              path: isObject(expr) && expr.type === 'field' ? expr.path : '',
+                              path: '',
                             },
                     })
                   }
                 />
               )}
               {command && isObject(expr) && expr.type === 'field' ? (
-                <TextField
-                  label="来源字段"
-                  value={expr.path}
-                  change={(path) => change({ ...value, [key]: { ...expr, path } })}
-                />
+                <MappedField expression={expr} outputs={outputFields}
+                  change={(path) => change({ ...value, [key]: { ...expr, path } })} />
               ) : constant &&
                 isObject(expr) &&
-                (constant.type === 'text' || constant.type === 'number') ? (
+                (constant.type === 'text' || constant.type === 'number' || (command && constant.type === 'boolean')) ? (
                 <>
                   <Choice
                     label="值类型"
                     value={constant.type}
-                    options={{ text: '文本', number: '数值' }}
+                    options={command ? { text: '文本', number: '数值', boolean: '布尔值' } : { text: '文本', number: '数值' }}
                     change={(type) =>
                       change({
                         ...value,
-                        [key]: { ...expr, value: { type, value: type === 'number' ? 0 : '' } },
+                        [key]: { ...expr, value: { type, value: type === 'number' ? 0 : type === 'boolean' ? false : '' } },
                       })
                     }
                   />
-                  <TextField
+                  {constant.type === 'boolean' ?
+                    <Choice label="发送的值" value={String(constant.value)} options={{ true: '真', false: '假' }}
+                      change={v => change({ ...value, [key]: { ...expr, value: { ...constant, value: v === 'true' } } })} /> :
+                    <TextField
                     label={command ? '发送的值' : '写入值'}
                     value={constant.value}
                     numeric={constant.type === 'number'}
                     change={(v) =>
                       change({ ...value, [key]: { ...expr, value: { ...constant, value: v } } })
                     }
-                  />
+                  />}
                 </>
               ) : (
                 <span className="text-sm">请切换到 JSON 查看完整表达式。</span>

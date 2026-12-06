@@ -2,7 +2,7 @@ import type { Draft } from '@/api/rule-engine/client';
 
 const pump: Draft = {
   "name": "冷却泵工作班次高温分级与指示灯联动",
-  "description": "两个产品下的每台泵独立确认高温与恢复。按上报产品选择灯控指令，只下发给本次上报的泵。产品与动作为物模型示例。",
+  "description": "优先匹配设备 pump-01，设置其指示灯颜色。其他 A 型泵上报时切换 A 区告警灯，B 型泵上报时切换 pump-02 的告警灯。未命中时结束。设备 ID 和指令均为示例值。",
   "definition": {
     "settings": {
       "definitionVersion": 2,
@@ -234,33 +234,53 @@ const pump: Draft = {
         }
       },
       {
-        "nodeId": "source-pump",
-        "name": "Step 07 · 识别上报产品",
+        "nodeId": "source-device",
+        "name": "上报设备是 pump-01？",
         "x": 1280,
         "y": 185,
         "config": {
           "kind": "CONDITION",
           "condition": {
             "type": "predicate",
-            "left": {
-              "type": "field",
-              "source": "trigger",
-              "path": "productId"
-            },
+            "left": { "type": "field", "source": "trigger", "path": "deviceId" },
             "operator": "EQ",
-            "right": {
-              "type": "constant",
-              "value": {
-                "type": "text",
-                "value": "pump-color"
-              }
-            }
+            "right": { "type": "constant", "value": { "type": "text", "value": "pump-01" } }
+          }
+        }
+      },
+      {
+        "nodeId": "source-pump",
+        "name": "上报产品是 A 型泵？",
+        "x": 1584,
+        "y": 273,
+        "config": {
+          "kind": "CONDITION",
+          "condition": {
+            "type": "predicate",
+            "left": { "type": "field", "source": "trigger", "path": "productId" },
+            "operator": "EQ",
+            "right": { "type": "constant", "value": { "type": "text", "value": "pump-color" } }
+          }
+        }
+      },
+      {
+        "nodeId": "switch-pump",
+        "name": "上报产品是 B 型泵？",
+        "x": 1888,
+        "y": 361,
+        "config": {
+          "kind": "CONDITION",
+          "condition": {
+            "type": "predicate",
+            "left": { "type": "field", "source": "trigger", "path": "productId" },
+            "operator": "EQ",
+            "right": { "type": "constant", "value": { "type": "text", "value": "pump-switch" } }
           }
         }
       },
       {
         "nodeId": "indicator",
-        "name": "Step 08 · A 型泵设置指示灯",
+        "name": "设置 pump-01 指示灯颜色",
         "x": 1584,
         "y": 96,
         "config": {
@@ -268,7 +288,7 @@ const pump: Draft = {
           "action": {
             "type": "DEVICE_COMMAND",
             "actionId": "set-indicator",
-            "sourceProductId": "pump-color",
+            "targets": ["pump-01"],
             "identifier": "setIndicator",
             "parameters": {
               "color": {
@@ -292,16 +312,49 @@ const pump: Draft = {
         }
       },
       {
+        "nodeId": "area-alarm",
+        "name": "切换 A 区告警灯",
+        "x": 1888,
+        "y": 185,
+        "config": {
+          "kind": "ACTION",
+          "action": {
+            "type": "DEVICE_COMMAND",
+            "actionId": "area-alarm",
+            "targets": ["alarm-light-a"],
+            "identifier": "setLight",
+            "parameters": {
+              "state": {
+                "type": "field",
+                "source": "output",
+                "path": "lightState"
+              }
+            },
+            "common": {
+              "timeoutMs": 3000,
+              "delayMs": 0,
+              "expiresAfterMs": 60000,
+              "retryPolicy": {
+                "maxAttempts": 1,
+                "initialBackoffMs": 1000,
+                "maxBackoffMs": 1000,
+                "retryUncertain": false
+              }
+            }
+          }
+        }
+      },
+      {
         "nodeId": "n_f020c1f0f34d66c2",
-        "name": "Step 09 · B 型泵切换告警灯",
-        "x": 1584,
-        "y": 273,
+        "name": "切换 pump-02 告警灯",
+        "x": 2192,
+        "y": 361,
         "config": {
           "kind": "ACTION",
           "action": {
             "type": "DEVICE_COMMAND",
             "actionId": "n_f020c1f0f34d66c2",
-            "sourceProductId": "pump-switch",
+            "targets": ["pump-02"],
             "identifier": "setLight",
             "parameters": {
               "state": {
@@ -354,26 +407,41 @@ const pump: Draft = {
       {
         "fromNodeId": "critical",
         "fromPort": "NEXT",
-        "toNodeId": "source-pump"
+        "toNodeId": "source-device"
       },
       {
         "fromNodeId": "high",
         "fromPort": "NEXT",
-        "toNodeId": "source-pump"
+        "toNodeId": "source-device"
       },
       {
         "fromNodeId": "recovered",
         "fromPort": "NEXT",
+        "toNodeId": "source-device"
+      },
+      {
+        "fromNodeId": "source-device",
+        "fromPort": "TRUE",
+        "toNodeId": "indicator"
+      },
+      {
+        "fromNodeId": "source-device",
+        "fromPort": "FALSE",
         "toNodeId": "source-pump"
       },
       {
         "fromNodeId": "source-pump",
         "fromPort": "TRUE",
-        "toNodeId": "indicator"
+        "toNodeId": "area-alarm"
       },
       {
         "fromNodeId": "source-pump",
         "fromPort": "FALSE",
+        "toNodeId": "switch-pump"
+      },
+      {
+        "fromNodeId": "switch-pump",
+        "fromPort": "TRUE",
         "toNodeId": "n_f020c1f0f34d66c2"
       }
     ]

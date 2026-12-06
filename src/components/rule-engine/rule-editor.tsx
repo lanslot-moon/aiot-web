@@ -7,14 +7,11 @@ import {
   ArrowLeft,
   ChevronDown,
   Eye,
-  GitBranch,
   Pencil,
   Save,
   Settings2,
-  SlidersHorizontal,
   Trash2,
   PanelLeft,
-  Zap,
 } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
@@ -24,11 +21,13 @@ import {
   type Capabilities,
   type Decision,
   type Draft,
-  type Kind,
   type Rule,
 } from '@/api/rule-engine/client';
 import {
   definitionFromGraph,
+  addableKinds,
+  nodeIcons,
+  type EditorKind,
   graphEdge,
   graphNodes,
   kinds,
@@ -37,13 +36,12 @@ import {
   type FlowEdge,
   type FlowNode,
 } from './graph';
+import { upstreamOutputFields } from './upstream-fields';
 import { FlowCanvas } from './flow-canvas';
 import { NodeDialog, SettingsDialog } from './edit-dialogs';
 import { RunPanel } from './run-panel';
 import { arrangeNodes, cardSize, columnGap, snap } from './layout';
 import { RuleStatus } from './rule-status';
-
-const toolIcons = { CONDITION: GitBranch, TRANSFORM: SlidersHorizontal, ACTION: Zap };
 
 export function RuleEditor({
   projectId,
@@ -98,7 +96,10 @@ export function RuleEditor({
   const selected = nodes.find((n) => n.selected);
   const edge = edges.find((e) => e.selected);
   const current = nodes.find((n) => n.id === nodeDialog?.id);
-  function append(kind: Exclude<Kind, 'TRIGGER'>, drop?: { x: number; y: number }) {
+  const outputFields = current?.data.config.kind === 'ACTION'
+    ? upstreamOutputFields(draft.definition, current.id)
+    : [];
+  function append(kind: Exclude<EditorKind, 'TRIGGER'>, drop?: { x: number; y: number }) {
     const nodeId =
       'n_' +
       Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) =>
@@ -245,8 +246,10 @@ export function RuleEditor({
               aria-label="节点库"
               className="flex flex-wrap items-start gap-2 border-b bg-muted/20 p-3 sm:flex-col sm:items-stretch sm:border-r sm:border-b-0"
             >
-              {(['CONDITION', 'TRANSFORM', 'ACTION'] as const).map((kind) => {
-                const Icon = toolIcons[kind];
+              {addableKinds.map((kind) => {
+                const actionType = kind === 'HTTP' ? 'HTTP_REQUEST' : kind === 'ACTION' ? 'DEVICE_COMMAND' : undefined;
+                if (actionType && capabilities?.actionTypes && !capabilities.actionTypes.includes(actionType)) return null;
+                const Icon = nodeIcons[kind];
                 return (
                   <Button
                     key={kind}
@@ -307,10 +310,17 @@ export function RuleEditor({
         </div>
       </Collapsible>
       {current && nodeDialog?.mode === 'view' && (
-        <NodeDialog node={current} onClose={() => setNodeDialog(undefined)} />
+        <NodeDialog
+          projectId={projectId}
+          outputFields={outputFields}
+          node={current}
+          onClose={() => setNodeDialog(undefined)}
+        />
       )}
       {current && nodeDialog?.mode === 'edit' && (
         <NodeDialog
+          projectId={projectId}
+          outputFields={outputFields}
           key={current.id}
           node={current}
           onClose={() => setNodeDialog(undefined)}
