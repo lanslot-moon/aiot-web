@@ -19,13 +19,13 @@ export const personalCenterNavigation: ChildItem[] = [{
 }];
 export const platformMainNavigation: MenuItem[] = [
   { heading: '项目空间', items: [
-    { name: '全部项目', icon: FolderKanban, url: '/projects' },
+    { name: '项目列表', icon: FolderKanban, url: '/projects' },
   ] },
 
 ];
 
 export const settingsNavigation: ChildItem[] = [
-  { name: '角色与权限', icon: Users, url: '/iam/roles' },
+  { name: '角色列表', icon: Users, url: '/iam/roles' },
 ];
 
 export const platformNavigation: MenuItem[] = [
@@ -86,10 +86,10 @@ export function projectNavigation(projectId: string): MenuItem[] {
       { name: '规则引擎', icon: GitBranch, url: `${base}/rule-chains`, labelSource: 'app' },
     ] },
     { heading: '项目协作', items: [
-      { name: '成员与邀请', icon: Users, url: `${base}/members` },
-      { name: '加入申请审批', icon: UserPlus, url: `${base}/access-requests` },
+      { name: '成员邀请', icon: Users, url: `${base}/members` },
+      { name: '加入申请', icon: UserPlus, url: `${base}/access-requests` },
     ] },
-    { heading: '开放 API', items: [{ name: 'API 凭证与来源限制', icon: KeyRound, url: `${base}/authorization` }] },
+    { heading: '开放 API', items: [{ name: 'API 密钥', icon: KeyRound, url: `${base}/authorization` }] },
     { heading: '项目管理', items: [{ name: '策略与授权', icon: ShieldCheck, url: `${base}/policies`, labelSource: 'app' }, { name: '项目设置', icon: Settings, url: `${base}/settings` }] },
   ];
 }

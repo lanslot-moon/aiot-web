@@ -143,10 +143,10 @@ const SETTINGS_NAV: {
   path: (id: string) => string;
 }[] = [
   { id: 'settings', label: '基本信息', path: (id) => `/projects/${id}/settings` },
-  { id: 'members', label: '成员与邀请', path: (id) => `/projects/${id}/members` },
+  { id: 'members', label: '成员邀请', path: (id) => `/projects/${id}/members` },
   {
     id: 'authorization',
-    label: 'API 授权',
+    label: 'API 密钥',
     path: (id) => `/projects/${id}/authorization`,
   },
   { id: 'usage', label: '用量', path: (id) => `/projects/${id}/usage` },
