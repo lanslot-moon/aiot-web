@@ -34,7 +34,7 @@
 }
 
 .rule-canvas {
-  height: clamp(340px, 47vh, 550px);
+  height: max(340px, calc(100dvh - 19rem));
   position: relative;
   isolation: isolate;
 }
@@ -377,4 +377,96 @@
   .rule-canvas .react-flow__edge.animated path {
     animation: none;
   }
+}
+
+.rule-dialog[data-settings] {
+  --dialog-width: 48rem;
+}
+
+.rule-dialog[data-scope-step] {
+  --dialog-width: 64rem;
+}
+.rule-resource-nav {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--background);
+}
+.rule-resource-nav label {
+  position: relative;
+  cursor: pointer;
+}
+.rule-resource-nav label + label {
+  border-inline-start: 1px solid var(--border);
+}
+.rule-resource-nav span {
+  display: grid;
+  place-items: center;
+  min-width: 4.75rem;
+  height: 2.125rem;
+  padding-inline: .75rem;
+  font-size: var(--text-xs);
+}
+.rule-resource-nav input:checked + span {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 500;
+}
+.rule-resource-nav input:focus-visible + span {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
+}
+.rule-resource-transfer .ant-transfer-actions {
+  gap: .5rem;
+  padding-inline: .375rem;
+}
+.rule-resource-transfer .ant-transfer-actions button {
+  width: 2rem;
+  height: 2rem;
+}
+.rule-resource-transfer .ant-transfer-section-header-title {
+  order: -1;
+  flex: 1;
+  margin-inline: 0 auto;
+  text-align: start;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.rule-resource-transfer .ant-transfer-section-header-selected {
+  color: var(--muted-foreground);
+  font-size: .75rem;
+}
+.rule-resource-transfer .ant-transfer-section-content-item + .ant-transfer-section-content-item {
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.rule-resource-transfer .ant-transfer-section {
+  height: clamp(17rem, 40dvh, 25rem);
+  border-radius: 10px;
+}
+.rule-resource-transfer .ant-transfer-section-header {
+  background: var(--muted);
+}
+@media (max-width: 600px) {
+  .rule-resource-transfer { flex-direction: column; gap: .5rem; }
+  .rule-resource-transfer .ant-transfer-section {
+    flex: none !important;
+    width: 100%;
+    height: 12rem;
+  }
+  .rule-resource-transfer .ant-transfer-actions { flex-direction: row; }
+  .rule-resource-transfer .ant-transfer-actions svg { transform: rotate(90deg); }
+}
+
+.rule-editor-actions button:is(:disabled, [data-disabled]) {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  border-color: transparent;
+  opacity: 1;
+  box-shadow: none;
+}
+.rule-editor-actions button:enabled:not([data-disabled]):active {
+  translate: 0 1px;
+  background-color: color-mix(in oklch, var(--primary) 85%, var(--background));
 }

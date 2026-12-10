@@ -183,13 +183,13 @@ export function RuleEditor({
             <RuleStatus status={rule?.status} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="rule-editor-actions flex flex-wrap items-center gap-2">
           {(dirty || rule) && (
             <span className="mr-1 text-xs text-muted-foreground" role="status">
               {dirty ? '有未保存修改' : '修订 ' + rule?.draftRevision}
             </span>
           )}
-          <Button variant="outline" disabled={busy} onClick={() => setSettingsOpen(true)}>
+          <Button disabled={busy} onClick={() => setSettingsOpen(true)}>
             <Settings2 />
             规则设置
           </Button>
@@ -197,6 +197,23 @@ export function RuleEditor({
             <Save />
             {busy ? '正在保存…' : '保存草稿'}
           </Button>
+          {rule && (
+            <RunPanel
+              key={rule.ruleId + '-' + rule.draftRevision}
+              projectId={projectId}
+              rule={rule}
+              dirty={dirty}
+              onTrace={setTrace}
+              onActivation={(generation, version, enabled) =>
+                setRule({
+                  ...rule,
+                  generation,
+                  activeVersionId: version,
+                  status: enabled ? 'ENABLED' : 'DISABLED',
+                })
+              }
+            />
+          )}
         </div>
       </div>
       {error && (
@@ -239,6 +256,7 @@ export function RuleEditor({
               <Trash2 /> 删除连线
             </Button>
           )}
+
         </div>
         <div className="flex flex-col sm:flex-row">
           <CollapsibleContent className="shrink-0 sm:w-40">
@@ -339,29 +357,13 @@ export function RuleEditor({
       )}
       {settingsOpen && (
         <SettingsDialog
+          projectId={projectId}
           draft={draft}
           onClose={() => setSettingsOpen(false)}
           onSave={(name, description, settings) => {
             setMeta({ name, description, settings });
             setSettingsOpen(false);
           }}
-        />
-      )}
-      {rule && (
-        <RunPanel
-          key={rule.ruleId + '-' + rule.draftRevision}
-          projectId={projectId}
-          rule={rule}
-          dirty={dirty}
-          onTrace={setTrace}
-          onActivation={(generation, version, enabled) =>
-            setRule({
-              ...rule,
-              generation,
-              activeVersionId: version,
-              status: enabled ? 'ENABLED' : 'DISABLED',
-            })
-          }
         />
       )}
     </div>

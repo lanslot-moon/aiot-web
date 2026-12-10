@@ -22,7 +22,7 @@ export type Rule = Draft & {
   generation: number;
   activeVersionId: string | null;
 };
-export type Version = { versionId: string; versionNumber: number; draftRevision: number };
+export type Version = { versionId: string; versionNumber: number; createdTime: number; draftRevision: number; definition: Definition };
 export type Page<T> = { items: T[]; nextCursor: string | null; hasMore: boolean };
 export type Capabilities = { nodePorts: Record<string, string[]> | null; actionTypes: string[] };
 export type Decision = {

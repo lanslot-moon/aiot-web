@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Background,
   ConnectionLineType,
@@ -22,8 +22,8 @@ import type {
 import { WandSparkles } from 'lucide-react';
 import { SmartEdgeProvider, SmartSmoothStepEdge } from '@tisoap/react-flow-smart-edge';
 import { Button } from '@/components/ui/button';
-import type { Capabilities, Decision } from '@/api/rule-engine/client';
-import { addableKinds, editorKind, kinds, nodeIcons, type EditorKind, nodeSummary, portLabels, ports, type FlowEdge, type FlowNode } from './graph';
+import type { Capabilities, Decision, Version } from '@/api/rule-engine/client';
+import { addableKinds, editorKind, graphNodes, graphEdge, kinds, nodeIcons, type EditorKind, nodeSummary, portLabels, ports, type FlowEdge, type FlowNode } from './graph';
 import { cardSize, gridSize } from './layout';
 import '@xyflow/react/dist/style.css';
 import './workspace.css';
@@ -231,6 +231,8 @@ export function FlowCanvas({
             {children}
             <ArrangeButton onArrange={onArrange} disabled={nodes.length < 2} />
             <Controls
+              position="top-right"
+              style={{ marginTop: 54 }}
               orientation="horizontal"
               fitViewOptions={fitOptions}
               showInteractive={false}
@@ -247,6 +249,43 @@ export function FlowCanvas({
           </ReactFlow>
         </SmartEdgeProvider>
       </Catalog.Provider>
+    </div>
+  );
+}
+
+export function VersionCanvas({ version }: { version: Version }) {
+  const [selectedId, setSelectedId] = useState<string>();
+  const nodes = useMemo(() => graphNodes(version.definition), [version.definition]);
+  const edges = useMemo(() => version.definition.relations.map(relation => ({
+    ...graphEdge(relation),
+    markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--rule-wire)' },
+  })), [version.definition]);
+  const selected = nodes.find(node => node.id === selectedId);
+  return (
+    <div className="rule-workspace grid gap-3">
+      <div className="rule-canvas overflow-hidden rounded-lg border" style={{ height: 'clamp(18rem, 52dvh, 40rem)' }}>
+        <SmartEdgeProvider nodes={nodes} options={routingOptions}>
+          <ReactFlow<FlowNode, FlowEdge>
+            id={'preview-' + version.versionId}
+            nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+            defaultEdgeOptions={edgeOptions} nodesDraggable={false} nodesConnectable={false}
+            edgesReconnectable={false} deleteKeyCode={null}
+            onNodeClick={(_, node) => setSelectedId(node.id)}
+            onPaneClick={() => setSelectedId(undefined)}
+            fitView fitViewOptions={fitOptions} minZoom={0.1} maxZoom={2}
+            ariaLabelConfig={labels}
+          >
+            <Background gap={gridSize * 2} size={1} />
+            <Controls position="top-right" orientation="horizontal" fitViewOptions={fitOptions} showInteractive={false} />
+          </ReactFlow>
+        </SmartEdgeProvider>
+      </div>
+      {selected ? (
+        <section className="grid min-w-0 gap-2">
+          <h4 className="text-sm font-medium">{selected.data.name} · 节点配置</h4>
+          <pre className="overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(selected.data.config, null, 2)}</pre>
+        </section>
+      ) : <p className="text-xs text-muted-foreground">点击节点查看发布时的配置。</p>}
     </div>
   );
 }
