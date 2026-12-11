@@ -1,3 +1,4 @@
+import { events } from './event-names';
 import { useContext, useState, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Field, Input, Choice as ProjectSelect } from '@/components/ota/shared';
@@ -25,21 +26,6 @@ const ops: Record<string, Comparison> = {
   LT: { symbol: '<', label: '小于' },
   EQ: { symbol: '=', label: '等于' },
   NE: { symbol: '≠', label: '不等于' },
-};
-const events: Record<string, string> = {
-  'deviceMessage.propertyReport': '属性上报',
-  'deviceMessage.eventReport': '事件上报',
-  'deviceMessage.actionReply': '指令回复',
-  'deviceConnection.online': '设备上线',
-  'deviceConnection.offline': '设备离线',
-  'deviceConnection.activity': '设备活动',
-  'deviceMessage.diagnosticReport': '诊断上报',
-  'deviceMessage.shadowReport': '影子上报',
-  'deviceMessage.firmwareVersionReport': '固件版本上报',
-  'deviceMessage.otaProgress': '升级进度',
-  'deviceMessage.configurationStatus': '配置状态',
-  'deviceMessage.topologyReport': '拓扑上报',
-  'deviceMessage.customMessage': '自定义消息',
 };
 export function FieldValue({ label, value }: { label: string; value: ReactNode }) {
   return (

@@ -127,6 +127,8 @@ When adding a new feature that needs data, mirror the blog/notes/ticket pattern:
 
 ## Component & Styling Conventions
 
+- 编辑方式切换（如「表单 / JSON」）放在内容上方的紧凑横向工具栏中，窄屏可换行。禁止把切换按钮放在随编辑区撑高的侧栏中。
+
 - **Icons**: check which icon package the file you're editing already imports before adding icons — `lucide-react` and `@iconify/react` (`import { Icon } from '@iconify/react'`) are the two in use.
 - **UI primitives**: `src/components/ui/` holds the shadcn-style primitives (Base UI wrapped with `cva` + `cn()`). Extend these via composition in feature components rather than editing the primitives directly, unless the change is meant to apply globally.
 - **Styling**: Tailwind v4 utility classes; use `cn()` from `src/lib/utils.ts` for conditional/merged class names — never string-concatenate classes.

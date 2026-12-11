@@ -3,12 +3,14 @@ import { cn } from '@/lib/utils';
 const statuses = {
   ENABLED: { label: '已启用', color: 'text-emerald-700 dark:text-emerald-300' },
   DISABLED: { label: '已停用', color: 'text-amber-700 dark:text-amber-300' },
-  DRAFT: { label: '草稿', color: 'text-slate-600 dark:text-slate-300' },
+  DRAFT: { label: '未启用', color: 'text-slate-600 dark:text-slate-300' },
 };
 
-export function RuleStatus({ status }: { status?: string }) {
+export function RuleStatus({ status }: { status: string }) {
   const { label, color } =
-    status === 'ENABLED' || status === 'DISABLED' ? statuses[status] : statuses.DRAFT;
+    status === 'ENABLED' || status === 'DISABLED' || status === 'DRAFT'
+      ? statuses[status]
+      : { label: '未知状态', color: 'text-muted-foreground' };
   return (
     <span
       className={cn(

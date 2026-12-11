@@ -1,5 +1,6 @@
 import type { JsonObject, Rule } from '@/api/rule-engine/client';
 import { isObject } from './graph';
+import { readTimeline } from './simulation-timeline';
 
 function firstString(values: unknown) {
   return Array.isArray(values) && typeof values[0] === 'string' ? values[0] : '';
@@ -14,12 +15,13 @@ export function initialSample(rule: Rule) {
   const device = (isObject(scope) && firstString(scope.deviceIds)) || 'test-device';
   const product = isObject(scope) ? firstString(scope.productIds) : '';
   const time = Date.now();
-  const raw = JSON.stringify({
-    deviceId: device, productId: product || undefined, startTime: time, endTime: time,
-    samples: [{ time, event: { eventType: event, eventIdentifier: firstString(trigger.eventIdentifiers) || undefined },
+  const identifier = firstString(trigger.eventIdentifiers);
+  const timeline = readTimeline({
+    deviceId: device, ...(product && { productId: product }), startTime: time, endTime: time,
+    samples: [{ time, event: { eventType: event, ...(identifier && { eventIdentifier: identifier }) },
       values: field ? { [field]: { type: 'number', value: 0 } } : {} }],
-  }, null, 2);
-  return { advanced: event !== 'deviceMessage.propertyReport', field, device, product, raw, value: '', type: 'number' };
+  });
+  return { advanced: event !== 'deviceMessage.propertyReport', field, device, product, timeline, raw: null as string | null, value: '', type: 'number' };
 }
 
 export type Sample = ReturnType<typeof initialSample>;

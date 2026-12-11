@@ -1,13 +1,18 @@
 import { useState } from 'react';
-import { ChevronDown, FlaskConical, History, Rocket } from 'lucide-react';
-import useSWR, { useSWRConfig } from 'swr';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { toast } from 'sonner';
+import { CalendarDays, Check, ChevronRight, Ellipsis, FlaskConical, History, List, Settings2, Trash2, Zap } from 'lucide-react';
+import useSWR, { type SWRResponse } from 'swr';
 import { Button } from '@/components/ui/button';
+import { GatewayDataTable } from '@/components/tables/data-table/DataTable';
+import { RuleStatus } from './rule-status';
 import { Input } from '@/components/ui/input';
 import { VersionCanvas } from './flow-canvas';
 import { initialSample } from './simulation-sample';
 import { SimulationForm } from './simulation-form';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { PublishDraftDialog } from './publish-draft-dialog';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { formatDateTime } from '@/lib/date-time';
 import {
   pagePath,
@@ -22,24 +27,39 @@ import {
 import { portLabels } from './graph';
 
 
-type Tab = 'simulate' | 'versions' | 'history';
+const panelActions = [
+  ['simulate', '测试草稿', FlaskConical],
+  ['versions', '版本管理', History],
+  ['history', '查看运行记录', List],
+] as const;
+type Tab = (typeof panelActions)[number][0];
 type Issue = { path: string; message: string; code: string };
 
 export function RunPanel({
   projectId,
   rule,
   dirty,
+  saving,
+  firstPage,
+  publishedVersion,
+  onPublished,
+  onSettings,
+  onDeleted,
   onActivation,
   onTrace,
 }: {
   projectId: string;
   rule: Rule;
   dirty: boolean;
-  onActivation: (generation: number, version: string, enabled: boolean) => void;
+  saving: boolean;
+  firstPage: SWRResponse<Page<Version>>;
+  publishedVersion?: Version;
+  onPublished: (version: Version) => void;
+  onSettings: () => void;
+  onDeleted: () => void;
+  onActivation: (current: Rule) => void;
   onTrace: (decision?: Decision) => void;
 }) {
-  const { mutate } = useSWRConfig();
-  const [releaseAction, setReleaseAction] = useState<'publish' | 'history'>('publish');
   const [tab, setTab] = useState<Tab | null>(null);
   const [validating, setValidating] = useState(false);
   const [issues, setIssues] = useState<Issue[]>();
@@ -54,28 +74,30 @@ export function RunPanel({
   const [error, setError] = useState('');
   const id = encodeURIComponent(rule.ruleId);
   const versionsBase = 'rules/' + id + '/versions';
-  const firstPath = pagePath(versionsBase, '');
-  const firstPage = useSWR([projectId, firstPath], () => ruleRequest<Page<Version>>(projectId, firstPath));
   const versionsPath = pagePath(versionsBase, versionCursor);
   const otherPage = useSWR(tab === 'versions' && versionCursor ? [projectId, versionsPath] : null, () =>
     ruleRequest<Page<Version>>(projectId, versionsPath),
   );
   const versions = versionCursor ? otherPage : firstPage;
-  const matchesRevision = (version: Version) => version.draftRevision === rule.draftRevision;
-  const foundOnFirstPage = firstPage.data?.items.some(matchesRevision);
-  const remainingCursor = !foundOnFirstPage && firstPage.data?.nextCursor;
-  const remaining = useSWR(remainingCursor ? [projectId, versionsBase, remainingCursor, rule.draftRevision] : null, async () => {
-    let cursor = remainingCursor;
-    while (cursor) {
-      const page = await ruleRequest<Page<Version>>(projectId, pagePath(versionsBase, cursor));
-      if (page.items.some(matchesRevision)) return true;
-      cursor = page.nextCursor;
-    }
-    return false;
-  });
-  const publishedDraft = remainingCursor ? remaining.data : foundOnFirstPage;
-  const [justPublished, setJustPublished] = useState(false);
-  const canPublish = !dirty && !justPublished && publishedDraft === false;
+  const [deleteTarget, setDeleteTarget] = useState<Rule>();
+  const canDelete = !busy && !saving && rule.status !== 'ENABLED';
+  const canPublish = !!firstPage.data && !publishedVersion && !dirty && !saving && !busy;
+  function isActive(version: Version) {
+    return rule.status === 'ENABLED' && rule.activeVersionId === version.versionId;
+  }
+  function openVersion(version: Version) {
+    setError('');
+    setIssues(undefined);
+    setPreview(version);
+    setTab('versions');
+  }
+  function openPanel(key: Tab) {
+    setError('');
+    setIssues(undefined);
+    setPreview(undefined);
+    if (key === 'versions') setVersionCursor('');
+    setTab(key);
+  }
   const historyPath = pagePath('executions', cursor, {
     ruleId: rule.ruleId,
     ...(deviceFilter ? { deviceId: deviceFilter } : {}),
@@ -90,18 +112,21 @@ export function RunPanel({
     try {
       await task();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '操作失败');
+      const message = e instanceof Error ? e.message : '操作失败';
+      if (tab) setError(message);
+      else toast.error(message);
     } finally {
       setBusy(false);
     }
+  }
+  function validateDraft() {
+    return ruleRequest<{ issues: Issue[] }>(projectId, 'rules/' + id + '/validations', 'POST');
   }
   async function runWithValidatedDraft(task: () => Promise<void>) {
     await run(async () => {
       setValidating(true);
       try {
-        const { issues } = await ruleRequest<{ issues: Issue[] }>(
-          projectId, 'rules/' + id + '/validations', 'POST',
-        );
+        const { issues } = await validateDraft();
         if (issues.length) {
           setIssues(issues);
           return;
@@ -113,7 +138,7 @@ export function RunPanel({
     });
   }
   async function activate(version: string, enabled: boolean) {
-    const result = await ruleRequest<{ generation: number }>(
+    await ruleRequest(
       projectId,
       'rules/' + id + '/activation',
       'PUT',
@@ -124,12 +149,14 @@ export function RunPanel({
         inFlightPolicy: 'DRAIN',
       },
     );
-    onActivation(result.generation, version, enabled);
+    try {
+      onActivation(await ruleRequest<Rule>(projectId, 'rules/' + id));
+    } catch {
+      throw new Error('启停操作已提交，读取最新状态失败，请刷新页面');
+    }
   }
   const nodeNames = new Map(rule.definition.nodes.map(node => [node.nodeId, node.name]));
 
-  const selectedAction = canPublish ? releaseAction : 'history';
-  const publishing = selectedAction === 'publish';
   const content = (
     <>
       {error && (
@@ -137,7 +164,7 @@ export function RunPanel({
           {error}
         </p>
       )}
-      {tab !== 'history' && dirty && (
+      {tab === 'simulate' && dirty && (
         <p role="status" className="text-sm text-muted-foreground">
           请先保存草稿。
         </p>
@@ -166,12 +193,15 @@ export function RunPanel({
               }}
             />
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-              <div role="status">
-                <h3 className="font-medium">试算完成</h3>
-                <p className="text-xs text-muted-foreground">{steps.length} 个步骤 · {steps.reduce((total, step) => total + step.plans.length, 0)} 个预计动作</p>
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-1 text-sm">
+              <div role="status" className="flex items-center gap-2.5">
+                <span className="grid size-8 place-items-center rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"><Check aria-hidden="true" className="size-4" /></span>
+                <div>
+                  <h3 className="font-semibold">试算完成</h3>
+                  <p className="text-muted-foreground">{steps.length} 个步骤 · {steps.reduce((total, step) => total + step.plans.length, 0)} 个预计动作</p>
+                </div>
               </div>
-              <Button size="sm" variant="outline" onClick={() => { setSteps(undefined); onTrace(); }}>修改样本再试</Button>
+              <Button size="sm" variant="outline" className="text-sm" onClick={() => { setSteps(undefined); onTrace(); }}>修改样本再试</Button>
             </div>
           )}
           {!dirty && steps?.length === 0 && (
@@ -179,38 +209,57 @@ export function RunPanel({
               没有产生执行步骤。请核对样本事件、属性标识和规则触发条件。
             </p>
           )}
-          {!dirty &&
-            steps?.map((step, i) => (
-              <button
-                key={i}
-                className="grid w-full min-w-0 grid-cols-1 gap-2 rounded-md border px-4 py-3 text-left text-sm hover:bg-muted"
-                onClick={() => {
-                  onTrace(step.decision);
-                  setTab(null);
-                }}
-              >
-                <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <span className="font-medium">{step.deadline ? '到期检查' : '设备样本'}</span>
-                  <span className="text-xs tabular-nums text-muted-foreground">{formatDateTime(step.time)}</span>
-                </span>
-                <span className="min-w-0 wrap-anywhere leading-relaxed">
-                  {step.decision.path.map(visit => nodeNames.get(visit.nodeId) ?? visit.nodeId).join(' → ') || '未经过规则节点'}
-                </span>
-                <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-                  <span className="text-muted-foreground">{step.plans.length} 个预计动作</span>
-                  <span className="text-primary">在画布查看路径 →</span>
-                </span>
-              </button>
-            ))}
+          {!dirty && steps && steps.length > 0 && (
+            <div className="@container overflow-hidden rounded-lg border text-sm">
+                <ol aria-label="试算步骤">
+                  {steps.map((step, i) => {
+                    const timestamp = formatDateTime(step.time);
+                    const [date, time] = timestamp.split(' ');
+                    const newDay = i === 0 || date !== formatDateTime(steps[i - 1].time).split(' ')[0];
+                    const nodes = step.decision.path.map(visit => nodeNames.get(visit.nodeId) ?? visit.nodeId);
+                    const type = step.deadline ? '到期检查' : '设备样本';
+                    return (
+                      <li key={i}>
+                        {newDay && (
+                          <div className="flex items-center justify-between border-y border-border/60 bg-muted/45 px-3 py-1.5 text-muted-foreground first:border-t-0">
+                            <span className="flex items-center gap-2 font-medium tabular-nums"><CalendarDays aria-hidden="true" className="size-3.5" />{date}</span>
+                            <span className="mr-5">预计动作</span>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className="group flex min-h-10 w-full items-center gap-2 px-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @lg:gap-3"
+                          onClick={() => { onTrace(step.decision); setTab(null); }}
+                        >
+                          <span aria-hidden="true" className="relative grid w-3.5 shrink-0 self-stretch place-items-center before:absolute before:inset-y-0 before:w-px before:bg-border">
+                            <span className={step.plans.length ? 'relative size-2 rounded-full bg-emerald-600 ring-2 ring-background dark:bg-emerald-400' : 'relative size-2 rounded-full border border-muted-foreground/50 bg-background'} />
+                          </span>
+                          <span title={timestamp} className="shrink-0 tabular-nums text-muted-foreground">{time ?? timestamp}</span>
+                          <span className="sr-only @sm:not-sr-only @sm:shrink-0 @sm:text-muted-foreground">{type}</span>
+                          <span className="min-w-0 flex-1 truncate font-medium" title={nodes.join(' → ')}>{nodes[nodes.length - 1] ?? '未经过规则节点'}</span>
+                          {step.plans.length > 0 ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
+                              <Zap aria-hidden="true" className="size-3" />{step.plans.length}<span className="sr-only"> 个预计动作</span>
+                            </span>
+                          ) : <span className="px-2 text-muted-foreground/70"><span aria-hidden="true">—</span><span className="sr-only">0 个预计动作</span></span>}
+                          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60 group-hover:text-foreground" />
+                          <span className="sr-only">在画布查看路径</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+            </div>
+          )}
         </div>
       )}
       {tab === 'versions' && preview && (
         <section className="grid gap-4">
-          <Button className="justify-self-start" variant="ghost" size="sm" onClick={() => setPreview(undefined)}>← 返回发布历史</Button>
+          <Button className="justify-self-start" variant="ghost" size="sm" onClick={() => setPreview(undefined)}>← 返回版本管理</Button>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-medium">版本 {preview.versionNumber} · 草稿修订 {preview.draftRevision}</h3>
-            {rule.activeVersionId === preview.versionId && rule.status === 'ENABLED' ? <span>当前生效</span> : (
-              <Button size="sm" disabled={busy || dirty} onClick={() => void run(() => activate(preview.versionId, true))}>启用此版本</Button>
+            <h3 className="font-medium">版本 {preview.versionNumber}</h3>
+            {isActive(preview) ? <RuleStatus status="ENABLED" /> : (
+              <Button size="sm" disabled={busy || saving} onClick={() => void run(() => activate(preview.versionId, true))}>激活此版本</Button>
             )}
           </div>
           <VersionCanvas key={preview.versionId} version={preview} />
@@ -218,47 +267,24 @@ export function RunPanel({
       )}
       {tab === 'versions' && !preview && (
         <div className="space-y-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {rule.status === 'ENABLED' && rule.activeVersionId && (
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void run(() => activate(rule.activeVersionId!, false))}
-              >
-                停用规则
-              </Button>
-            )}
-          </div>
           {versions.isLoading && <p>正在加载版本…</p>}
           {versions.error && <p role="alert">{versions.error.message}</p>}
-          {versions.data?.items.length === 0 && (
-            <p className="text-sm text-muted-foreground">还没有已发布版本。</p>
-          )}
-          {versions.data?.items.map((v) => (
-            <div
-              key={v.versionId}
-              className="flex items-center justify-between gap-2 border-t py-2 text-sm"
-            >
-              <span className="flex flex-wrap items-baseline gap-x-3">
-                <span className="font-medium">版本 {v.versionNumber}</span>
-                <span className="text-xs text-muted-foreground">草稿修订 {v.draftRevision}</span>
-                <span className="text-xs text-muted-foreground">发布时间 {formatDateTime(v.createdTime)}</span>
-              </span>
-              <Button size="sm" variant="outline" className="ml-auto" onClick={() => setPreview(v)}>查看流程图</Button>
-              {rule.activeVersionId === v.versionId && rule.status === 'ENABLED' ? (
-                <span>当前生效</span>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy || dirty}
-                  onClick={() => void run(() => activate(v.versionId, true))}
-                >
-                  启用此版本
-                </Button>
-              )}
-            </div>
-          ))}
+          {versions.data && <GatewayDataTable
+            rows={versions.data.items}
+            emptyMessage="还没有已发布版本。"
+            columns={[
+              { label: '名称', render: v => <span className="font-medium">{rule.name} · V{v.versionNumber}</span> },
+              { label: '发布时间', render: v => formatDateTime(v.createdTime) },
+              { label: '状态', render: v => <RuleStatus status={rule.activeVersionId === v.versionId ? rule.status : 'DRAFT'} /> },
+              { label: '操作', render: v => (
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" onClick={() => openVersion(v)}>查看</Button>
+                  {!isActive(v) && <Button size="sm" variant="outline" disabled={busy || saving} onClick={() => void run(() => activate(v.versionId, true))}>激活</Button>}
+                  <Button size="sm" variant={isActive(v) ? 'default' : 'outline'} disabled={!isActive(v) || busy || saving} onClick={() => void run(() => activate(v.versionId, false))}>停用</Button>
+                </div>
+              ) },
+            ]}
+          />}
           <Pager
             cursor={versionCursor}
             next={versions.data?.nextCursor}
@@ -321,68 +347,74 @@ export function RunPanel({
   );
   return (
     <div role="group" aria-label="调试与运行" className="flex flex-wrap items-center gap-2">
-      <div role="group" aria-label="发布操作" className="inline-flex overflow-hidden rounded-lg">
-        <Button className="rounded-none! pr-1.5 shadow-none focus-visible:ring-inset" disabled={busy}
-
-          onClick={() => {
-            setPreview(undefined);
-            setVersionCursor('');
-            setTab('versions');
-            setError('');
-            setIssues(undefined);
-            if (!publishing) return;
-            void runWithValidatedDraft(async () => {
-              const version = await ruleRequest<Version>(projectId, 'rules/' + id + '/versions', 'POST', {
-                expectedRevision: rule.draftRevision,
+      <PublishDraftDialog
+        name={rule.name}
+        disabled={!canPublish}
+        validate={validateDraft}
+        publish={async () => {
+          const version = await ruleRequest<Version>(projectId, versionsBase, 'POST', {
+            expectedRevision: rule.draftRevision,
+          });
+          onPublished(version);
+          return version;
+        }}
+        refreshVersions={() => firstPage.mutate(
+          () => ruleRequest<Page<Version>>(projectId, pagePath(versionsBase)),
+          { revalidate: false },
+        )}
+      />
+      {!firstPage.data && firstPage.error && <Button variant="outline" disabled={firstPage.isValidating} onClick={() => void firstPage.mutate()}>重新读取版本</Button>}
+      <Button variant="outline" disabled={busy || saving} onClick={() => openPanel('versions')}>
+        <History />版本管理
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="更多操作" title="更多操作" disabled={busy || saving} />}>
+          <Ellipsis />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={onSettings}><Settings2 />规则设置</DropdownMenuItem>
+          {panelActions.filter(([key]) => key !== 'versions').map(([key, label, Icon]) => (
+            <DropdownMenuItem key={key} disabled={key === 'simulate' && dirty} onClick={() => openPanel(key)}>
+              <Icon />{label}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" disabled={!canDelete} onClick={() => setDeleteTarget(rule)}>
+            <Trash2 />{rule.status === 'ENABLED' ? '删除规则链（需先停用）' : '删除规则链'}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(undefined); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除规则链「{deleteTarget?.name}」？</AlertDialogTitle>
+            <AlertDialogDescription>删除后，这条规则链将从项目列表中移除。{dirty && '当前未保存的修改也将丢失。'}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={!canDelete} onClick={() => {
+              if (!deleteTarget) return;
+              setDeleteTarget(undefined);
+              void run(async () => {
+                await ruleRequest<void>(projectId, `rules/${id}?revision=${deleteTarget.revision}`, 'DELETE');
+                toast.success('规则链已删除');
+                onDeleted();
               });
-              setJustPublished(true);
-              setPreview(version);
-              await mutate([projectId, pagePath('rules/' + id + '/versions', '')]);
-            });
-          }}>
-          {publishing ? <><Rocket />发布草稿</> : <><History />发布历史</>}
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button className="rounded-none! px-1.5 shadow-none focus-visible:ring-inset" aria-label="切换发布操作" disabled={busy} />}>
-            <ChevronDown />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuRadioGroup value={selectedAction} onValueChange={value => setReleaseAction(value)}>
-              <DropdownMenuRadioItem closeOnClick value="publish" disabled={!canPublish}><Rocket />发布草稿</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem closeOnClick value="history"><History />发布历史</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      {([
-        ['simulate', '测试草稿', null, FlaskConical],
-        ['versions', '发布历史', null, History],
-        ['history', '查看运行记录', '查看此规则实际执行的时间、版本和节点路径。', History],
-      ] as const).map(([key, label, description, Icon]) => (
-        <Sheet key={key} open={tab === key} onOpenChange={(open) => {
-          if (open) {
-            setError('');
-            setIssues(undefined);
-            setPreview(undefined);
-            setTab(key);
-          } else {
-            setTab((current) => current === key ? null : current);
-          }
-        }}>
-          {key !== 'versions' && <SheetTrigger render={<Button disabled={busy} />}>
-            <Icon />{label}
-          </SheetTrigger>}
-          <SheetContent style={key === 'simulate' || key === 'versions' ? { width: key === 'versions' && preview ? 'min(100%, 70rem)' : 'min(100%, 44rem)', maxWidth: '100%' } : undefined} className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+            }}>确认删除</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <Sheet open={tab !== null} onOpenChange={open => { if (!open) setTab(null); }}>
+          <SheetContent style={tab === 'simulate' || tab === 'versions' ? { width: tab === 'versions' && preview ? 'min(100%, 70rem)' : 'min(100%, 44rem)', maxWidth: '100%' } : undefined} className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
             <SheetHeader className="border-b pr-12">
-              <SheetTitle>{label}</SheetTitle>
-              {description && <SheetDescription>{description}</SheetDescription>}
+              <SheetTitle>{panelActions.find(([key]) => key === tab)?.[1]}</SheetTitle>
+              {tab === 'history' && <SheetDescription>查看此规则实际执行的时间、版本和节点路径。</SheetDescription>}
             </SheetHeader>
             <div className="min-h-0 overflow-y-auto p-4">
-              {tab === key && content}
+              {content}
             </div>
           </SheetContent>
         </Sheet>
-      ))}
     </div>
   );
 }

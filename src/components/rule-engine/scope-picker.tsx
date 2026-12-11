@@ -44,10 +44,10 @@ function resource(kind: Dimension, item: Option): Resource {
   return { ...item, kind, key: kind + ':' + item.id };
 }
 
-export function ScopePicker({ projectId, scope, onChange }: {
-  projectId: string; scope: JsonObject; onChange: (next: JsonObject) => void;
+export function ScopePicker({ projectId, scope, onChange, devicesOnly = false }: {
+  projectId: string; scope: JsonObject; onChange: (next: JsonObject) => void; devicesOnly?: boolean;
 }) {
-  const [kind, setKind] = useState<Dimension>(() => kinds.find(k => ids(scope, k).length) ?? 'productIds');
+  const [kind, setKind] = useState<Dimension>(() => devicesOnly ? 'deviceIds' : kinds.find(k => ids(scope, k).length) ?? 'productIds');
   const radioName = useId();
   const fields = dimensions[kind].fields;
   const [field, setField] = useState(fields[0].value);
@@ -90,9 +90,9 @@ export function ScopePicker({ projectId, scope, onChange }: {
   }
 
   return (
-    <section aria-label="适用范围" className="grid min-w-0 gap-3">
+    <section aria-label={devicesOnly ? '目标设备' : '适用范围'} className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 border-b pb-3">
-        <div role="radiogroup" aria-label="资源类型" className="rule-resource-nav">
+        {devicesOnly ? <span className="text-sm font-medium">目标设备</span> : <div role="radiogroup" aria-label="资源类型" className="rule-resource-nav">
           {kinds.map(key => (
             <label key={key}>
               <input type="radio" name={radioName} value={key} checked={kind === key} className="sr-only"
@@ -105,7 +105,7 @@ export function ScopePicker({ projectId, scope, onChange }: {
               <span>{dimensions[key].label}</span>
             </label>
           ))}
-        </div>
+        </div>}
         <div className="flex min-w-0 grow sm:max-w-md">
           <SearchFieldSelect label="范围查询字段" options={fields} value={field}
             onChange={next => { rememberNames(); resetSearch(next); }} />
@@ -132,7 +132,7 @@ export function ScopePicker({ projectId, scope, onChange }: {
           ]}
           locale={{ itemUnit: '项', itemsUnit: '项', selectAll: '全选', selectInvert: '反选',
             notFoundContent: [pending ? '正在查询…' : '没有可选资源', '尚未选择' + dimensions[kind].label] }}
-          styles={{ section: { flex: '1 1 0', minWidth: 0 }, itemContent: { minWidth: 0, whiteSpace: 'normal', overflow: 'visible' } }}
+          styles={{ section: { flex: '1 1 0', minWidth: 0 }, header: { fontSize: 'var(--text-xs)' }, itemContent: { minWidth: 0, whiteSpace: 'normal', overflow: 'visible' } }}
           onSelectChange={(left, right) => setChecked([...left, ...right].map(String))}
           onChange={keys => {
             const moved = keys.flatMap(key => {
@@ -160,13 +160,13 @@ export function ScopePicker({ projectId, scope, onChange }: {
           ) : null}
           render={item => (
             <span className="grid min-w-0 gap-1 py-1.5 text-left">
-              <span className="wrap-anywhere text-sm font-medium">{item.name || dimensions[item.kind].label}</span>
+              <span className="wrap-anywhere text-xs font-normal">{item.name || dimensions[item.kind].label}</span>
               <span className="break-all font-mono text-xs text-muted-foreground">{item.id}</span>
             </span>
           )}
         />
       </CommandControlTheme>
-      {kinds.every(dimension => ids(scope, dimension).length === 0) && (
+      {!devicesOnly && kinds.every(dimension => ids(scope, dimension).length === 0) && (
         <p className="text-xs text-muted-foreground">未限定范围，适用于全部设备。</p>
       )}
     </section>

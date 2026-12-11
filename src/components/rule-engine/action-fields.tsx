@@ -1,4 +1,10 @@
 import { useContext, useRef, type ReactNode } from 'react';
+import useSWR from 'swr';
+import { devicePath, deviceRequest, type DeviceDetail } from '@/api/device/client';
+import { request } from '@/api/iam/client';
+import type { ThingModelDefinition } from '@/types/apps/open-platform';
+import { CommandSelect } from '@/components/device/command-select';
+import { ScopePicker } from './scope-picker';
 import type { JsonObject } from '@/api/rule-engine/client';
 import { httpMethods } from './action-config';
 import { isObject } from './graph';
@@ -8,7 +14,6 @@ import {
   Choice,
   CommandPreview,
   FieldValue,
-  ListField,
   MappingFields,
   TextField,
 } from './node-fields';
@@ -30,6 +35,11 @@ export function ActionFields({
   const previousBody = useRef<JsonObject>({});
   const type = String(action.type);
   const command = type === 'DEVICE_COMMAND';
+  const targets = Array.isArray(action.targets) ? action.targets.filter((id): id is string => typeof id === 'string') : [];
+  const device = useSWR(command && !readOnly && targets.length ? [projectId, devicePath(targets[0])] : null,
+    ([project, path]) => deviceRequest<DeviceDetail>(project, path));
+  const model = useSWR(device.data?.productId ? [projectId, '/api/v1/products/' + encodeURIComponent(device.data.productId) + '/model/published'] : null,
+    ([project, path]) => request<ThingModelDefinition | null>(path, 'GET', undefined, { projectId: project }));
   const http = type === 'HTTP_REQUEST';
   const common = action.common;
   const retry = isObject(common) ? common.retryPolicy : null;
@@ -38,26 +48,25 @@ export function ActionFields({
     <>
       <div className="rule-node-field">{nameField}</div>
       {command && (
-        <div className="rule-field-row">
-          {readOnly && action.sourceProductId != null ? (
-            <FieldValue label="目标设备" value="本次上报设备（旧版配置）" />
-          ) : (
-            <ListField
-              required
-              label="目标设备 ID"
-              value={action.targets}
-              change={(targets) => {
-                const next: JsonObject = { ...action, targets };
+        <div className="grid gap-3">
+          {readOnly ? <FieldValue label="目标设备" value={targets.join('、')} /> : (
+            <ScopePicker projectId={projectId} devicesOnly scope={{ deviceIds: targets }}
+              onChange={({ deviceIds }) => {
+                const next: JsonObject = { ...action, targets: deviceIds, identifier: '', parameters: {} };
                 delete next.sourceProductId;
                 change(next);
               }}
             />
           )}
-          <TextField
-            label="物模型动作标识符"
-            value={action.identifier}
-            change={(identifier) => change({ ...action, identifier })}
-          />
+          {readOnly ? <FieldValue label="物模型动作标识符" value={String(action.identifier ?? '')} /> : <>
+            <CommandSelect label="物模型动作" placeholder="选择已发布的物模型动作"
+              value={String(action.identifier ?? '')} disabled={!model.data?.actions.length}
+              options={(model.data?.actions ?? []).map(item => ({ value: item.code, label: item.title + ' · ' + item.code }))}
+              onValueChange={identifier => change({ ...action, identifier, parameters: {} })} />
+            {targets.length > 1 && <p className="text-xs text-muted-foreground">候选动作来自首台目标设备；试算时会校验所有目标设备及其命令授权。</p>}
+            {(device.error || model.error) && <p role="alert" className="text-sm text-destructive">无法读取目标设备或已发布物模型，请核对已选设备。{(device.error || model.error).message}</p>}
+            {model.data !== undefined && !model.data?.actions.length && <p role="status">该产品没有已发布的动作。</p>}
+          </>}
         </div>
       )}
       {http && (

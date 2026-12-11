@@ -18,6 +18,9 @@ import { Button } from '@/components/ui/button';
 import { clearDraft, useDraftRegistration } from '@/components/iam/drafts';
 import {
   ruleRequest,
+  pagePath,
+  type Page,
+  type Version,
   type Capabilities,
   type Decision,
   type Draft,
@@ -55,9 +58,16 @@ export function RuleEditor({
   const navigate = useNavigate();
   const base = '/projects/' + encodeURIComponent(projectId) + '/rule-chains';
   const [rule, setRule] = useState(existing);
+  const versionsPath = rule && pagePath('rules/' + encodeURIComponent(rule.ruleId) + '/versions', '');
+  const versions = useSWR(versionsPath ? [projectId, versionsPath] : null,
+    ([project, path]) => ruleRequest<Page<Version>>(project, path));
+  const [lastPublished, setLastPublished] = useState<Version>();
+  const published = lastPublished && lastPublished.draftRevision === rule?.draftRevision
+    ? lastPublished
+    : versions.data?.items.find(version => version.draftRevision === rule?.draftRevision);
   const [meta, setMeta] = useState({
     name: initial.name,
-    description: initial.description,
+    description: initial.description ?? '',
     settings: initial.definition.settings,
   });
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(graphNodes(initial.definition));
@@ -76,13 +86,13 @@ export function RuleEditor({
   const draft: Draft = {
     name: meta.name,
     description: meta.description,
-    definition: definitionFromGraph(meta.settings, initial.definition.entryNodeId, nodes, edges),
+    definition: definitionFromGraph(meta.settings, (rule ?? initial).definition.entryNodeId, nodes, edges),
   };
   // 用同一序列化方式比较服务端草稿和编辑结果，节点选中、高亮和缩放不会改变草稿。
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify({
       name: initial.name,
-      description: initial.description,
+      description: initial.description ?? '',
       definition: definitionFromGraph(
         initial.definition.settings,
         initial.definition.entryNodeId,
@@ -144,6 +154,7 @@ export function RuleEditor({
     setTrace(undefined);
   }
   async function save() {
+    if (busy || (rule && !dirty)) return;
     setBusy(true);
     setError('');
     try {
@@ -156,11 +167,31 @@ export function RuleEditor({
           )
         : await ruleRequest<Rule>(projectId, 'rules', 'POST', draft);
       clearDraft(registration);
-      setRule(saved);
-      setBaseline(JSON.stringify(draft));
       setTrace(undefined);
       toast.success('草稿已保存');
-      if (!rule) void navigate(base + '/' + encodeURIComponent(saved.ruleId), { replace: true });
+      if (!rule) {
+        void navigate(base + '/' + encodeURIComponent(saved.ruleId), { replace: true });
+        return;
+      }
+      let current = saved;
+      try {
+        current = await ruleRequest<Rule>(projectId, 'rules/' + encodeURIComponent(saved.ruleId));
+      } catch {
+        toast.warning('草稿已保存，重新读取失败，当前显示保存接口返回的数据');
+      }
+      const definition = current.definition;
+      const savedNodes = graphNodes(definition);
+      const savedEdges = definition.relations.map(graphEdge);
+      const description = current.description ?? '';
+      setRule(current);
+      setMeta({ name: current.name, description, settings: definition.settings });
+      setNodes(savedNodes);
+      setEdges(savedEdges);
+      setBaseline(JSON.stringify({
+        name: current.name,
+        description,
+        definition: definitionFromGraph(definition.settings, definition.entryNodeId, savedNodes, savedEdges),
+      }));
     } catch (e) {
       setError(e instanceof Error ? e.message : '保存失败');
     } finally {
@@ -180,22 +211,21 @@ export function RuleEditor({
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="break-all text-base font-medium">{meta.name}</h2>
-            <RuleStatus status={rule?.status} />
+            <RuleStatus status={rule ? rule.status : 'DRAFT'} />
+            <span role="status" className="text-xs text-muted-foreground">
+              {dirty || !rule ? '草稿 · 未保存' : published ? `已发布 · 版本 ${published.versionNumber}`
+                : versions.data ? '草稿 · 待发布' : versions.error ? '发布状态读取失败' : '正在读取发布状态…'}
+            </span>
           </div>
         </div>
         <div className="rule-editor-actions flex flex-wrap items-center gap-2">
-          {(dirty || rule) && (
-            <span className="mr-1 text-xs text-muted-foreground" role="status">
-              {dirty ? '有未保存修改' : '修订 ' + rule?.draftRevision}
-            </span>
-          )}
-          <Button disabled={busy} onClick={() => setSettingsOpen(true)}>
+          {!rule && <Button variant="outline" disabled={busy} onClick={() => setSettingsOpen(true)}>
             <Settings2 />
             规则设置
-          </Button>
-          <Button disabled={busy || (!dirty && !!rule)} onClick={() => void save()}>
+          </Button>}
+          <Button variant={!rule || dirty ? 'default' : 'outline'} disabled={busy || (!!rule && !dirty)} onClick={() => void save()}>
             <Save />
-            {busy ? '正在保存…' : '保存草稿'}
+            {busy ? '正在保存…' : rule ? '保存草稿' : '创建草稿'}
           </Button>
           {rule && (
             <RunPanel
@@ -203,15 +233,24 @@ export function RuleEditor({
               projectId={projectId}
               rule={rule}
               dirty={dirty}
+              saving={busy}
+              firstPage={versions}
+              publishedVersion={published}
+              onPublished={setLastPublished}
+              onSettings={() => setSettingsOpen(true)}
+              onDeleted={() => {
+                clearDraft(registration);
+                void navigate(base, { replace: true });
+              }}
               onTrace={setTrace}
-              onActivation={(generation, version, enabled) =>
-                setRule({
-                  ...rule,
-                  generation,
-                  activeVersionId: version,
-                  status: enabled ? 'ENABLED' : 'DISABLED',
-                })
-              }
+              onActivation={current => setRule(previous => previous && {
+                ...previous,
+                generation: current.generation,
+                activeVersionId: current.activeVersionId,
+                status: current.status,
+                // 画布仍展示旧草稿时，保留其修订号，让后端拦截并发删除。
+                revision: current.draftRevision === previous.draftRevision ? current.revision : previous.revision,
+              })}
             />
           )}
         </div>

@@ -6,6 +6,9 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { propertyReport, type Sample } from './simulation-sample';
 import { parseObject } from './graph';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TimelineFields } from './timeline-fields';
+import { readTimeline, writeTimeline } from './simulation-timeline';
 
 export function SimulationForm({ sample, onChange, onRun, busy, dirty, validating }: {
   sample: Sample; onChange: (sample: Sample) => void; onRun: (input: JsonObject) => void;
@@ -13,6 +16,24 @@ export function SimulationForm({ sample, onChange, onRun, busy, dirty, validatin
 }) {
   const [error, setError] = useState('');
   const update = (patch: Partial<Sample>) => { setError(''); onChange({ ...sample, ...patch }); };
+  function switchEditor(mode: unknown) {
+    try {
+      if (mode === 'json' && sample.raw === null) update({ raw: JSON.stringify(writeTimeline(sample.timeline), null, 2) });
+      if (mode === 'form' && sample.raw !== null) update({ timeline: readTimeline(parseObject(sample.raw)), raw: null });
+    } catch (cause) {
+      setError(cause instanceof SyntaxError ? 'JSON 格式有误，请修正后再切换。' : cause instanceof Error ? cause.message : '时间线格式无效。');
+    }
+  }
+  const testMode = (
+    <div className="inline-flex w-fit gap-1 rounded-md bg-muted p-1" role="group" aria-label="测试方式">
+      {([false, true] as const).map(advanced => (
+        <Button type="button" key={String(advanced)} size="sm" variant={sample.advanced === advanced ? 'outline' : 'ghost'}
+          aria-pressed={sample.advanced === advanced} onClick={() => update({ advanced })}>
+          {advanced ? '自定义时间线' : '单次属性上报'}
+        </Button>
+      ))}
+    </div>
+  );
   return (
     <form className="grid gap-5" onSubmit={event => {
       event.preventDefault();
@@ -21,31 +42,38 @@ export function SimulationForm({ sample, onChange, onRun, busy, dirty, validatin
         return;
       }
       try {
-        const input = sample.advanced ? parseObject(sample.raw) : propertyReport(sample);
-        if (!Array.isArray(input.samples)) throw new Error();
+        const input = !sample.advanced ? propertyReport(sample)
+          : sample.raw === null ? writeTimeline(sample.timeline) : parseObject(sample.raw);
+        if (!Array.isArray(input.samples)) throw new Error('时间线缺少 samples 数组。');
         setError('');
         onRun(input);
-      } catch {
-        setError('请检查时间线 JSON，样本列表应放在 samples 数组中。');
+      } catch (cause) {
+        setError(cause instanceof SyntaxError ? 'JSON 格式有误，请修正后再试。' : cause instanceof Error ? cause.message : '时间线格式无效。');
       }
     }}>
       <fieldset disabled={busy} className="grid min-w-0 gap-4">
         <legend className="mb-3 text-sm font-medium">测试方式</legend>
-        <div className="inline-flex w-fit gap-1 rounded-md bg-muted p-1" role="group" aria-label="测试方式">
-          {([false, true] as const).map(advanced => (
-            <Button type="button" key={String(advanced)} size="sm" variant={sample.advanced === advanced ? 'outline' : 'ghost'}
-              aria-pressed={sample.advanced === advanced} onClick={() => update({ advanced })}>
-              {advanced ? '自定义时间线' : '单次属性上报'}
-            </Button>
-          ))}
-        </div>
         {sample.advanced ? (
-          <label className="grid gap-2 text-sm">样本时间线（JSON）
-            <span className="text-xs text-muted-foreground">可模拟多次上报、设备事件和等待超时。</span>
-            <Textarea required value={sample.raw} className="min-h-56 font-mono text-xs" onChange={e => update({ raw: e.target.value })} />
-          </label>
+          <Tabs className="grid min-w-0 grid-cols-1" value={sample.raw === null ? 'form' : 'json'} onValueChange={switchEditor}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {testMode}
+              <TabsList className="h-8 shrink-0" aria-label="时间线编辑方式">
+                <TabsTrigger value="form">表单</TabsTrigger>
+                <TabsTrigger value="json">JSON</TabsTrigger>
+              </TabsList>
+            </div>
+            <TabsContent value="form">
+              <TimelineFields timeline={sample.timeline} change={timeline => update({ timeline })} />
+            </TabsContent>
+            <TabsContent value="json">
+              <label className="grid gap-2 text-sm">样本时间线（JSON）
+                <Textarea required value={sample.raw ?? ''} className="min-h-56 font-mono text-xs" onChange={e => update({ raw: e.target.value })} />
+              </label>
+            </TabsContent>
+          </Tabs>
         ) : (
           <>
+            {testMode}
             <div className="grid gap-3 rounded-lg border p-4">
               <h3 className="text-sm font-medium">模拟上报的设备</h3>
               <label className="grid gap-1 text-xs">设备 ID<Input required value={sample.device} onChange={e => update({ device: e.target.value })} /></label>

@@ -17,6 +17,7 @@ export type Rule = Draft & {
   createdTime: number;
   updatedTime: number;
   ruleId: string;
+  revision: number;
   draftRevision: number;
   status: string;
   generation: number;

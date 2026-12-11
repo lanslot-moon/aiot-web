@@ -24,7 +24,7 @@ import { pagePath, ruleRequest, type Page, type Rule } from '@/api/rule-engine/c
 
 const lifecycleOptions = [
   { value: 'ALL', label: '全部生命周期' },
-  { value: 'DRAFT', label: '草稿' },
+  { value: 'DRAFT', label: '未启用' },
   { value: 'ENABLED', label: '已启用' },
   { value: 'DISABLED', label: '已停用' },
 ];
@@ -184,7 +184,6 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
                 ) : '—',
               },
               { label: '生命周期', render: (row) => <RuleStatus status={row.status} /> },
-              { label: '草稿修订', render: (row) => row.draftRevision },
               {
                 label: '创建时间',
                 render: (row) => (
@@ -208,10 +207,10 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
                     size="sm"
                     variant="outline"
                     nativeButton={false}
-                    aria-label={`查看规则：${row.name}`}
+                    aria-label={`编辑规则：${row.name}`}
                     render={<Link to={base + '/' + encodeURIComponent(row.ruleId)} />}
                   >
-                    查看
+                    编辑
                   </Button>
                 ),
               },
