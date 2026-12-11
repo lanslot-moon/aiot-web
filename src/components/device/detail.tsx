@@ -84,13 +84,11 @@ export default function DeviceDetails({ projectId, id, back, openGroup, backLabe
   const device = resource.data;
   const revalidateDevice = resource.mutate;
   useEffect(() => {
-    let checking = false;
-    const timer = setInterval(() => {
-      if (document.hidden || checking) return;
-      checking = true;
-      void revalidateDevice().catch(() => undefined).finally(() => { checking = false; });
-    }, 5000);
-    return () => clearInterval(timer);
+    const refreshWhenVisible = () => {
+      if (!document.hidden) void revalidateDevice().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => document.removeEventListener('visibilitychange', refreshWhenVisible);
   }, [revalidateDevice]);
   useEffect(() => {
     if (device?.lifecycle !== 'DELETING') return;
@@ -121,7 +119,10 @@ export default function DeviceDetails({ projectId, id, back, openGroup, backLabe
       <Button variant="ghost" size="sm" onClick={back}><ArrowLeft className="size-4" />{backLabel}</Button>
       <Button variant="outline" size="sm" disabled={resource.isValidating} onClick={refresh}><RefreshCw className="size-4" />刷新设备</Button>
     </div>
-    <ErrorNotice error={resource.error} presentation={resource.data ? 'toast' : 'empty'} title={resource.data ? '设备信息更新失败' : '设备信息加载失败'} retry={() => resource.mutate()} />
+    <ErrorNotice error={resource.error} presentation={device ? 'inline' : 'empty'}
+      title={device ? '设备详情刷新失败' : '设备信息加载失败'}
+      description={device ? '设备详情刷新失败，当前显示上次读取的信息。' : undefined}
+      retry={() => resource.mutate()} />
     {resource.isLoading && <Loading />}
     {device && <>
       <Collapsible open={summaryOpen} onOpenChange={setSummaryOpen} render={<header />} className="rounded-xl border bg-muted/15 p-3">

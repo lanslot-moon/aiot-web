@@ -43,7 +43,7 @@ export function CommandExchange({ record, onDetails }: {
     <article className="flex min-w-0 flex-col gap-3" aria-label={`指令 ${record.requestId}`}>
       <div className="max-w-[94%] min-w-0 self-start space-y-1">
         <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
-          <span>我 · {commandLabel}</span>
+          <span>指令下发 · {commandLabel}</span>
           <time title={formatDateTime(record.createTime)}>{formatDateTime(record.createTime).split(' ').pop()}</time>
           <span className="inline-flex min-w-0 items-center gap-1"><span className="min-w-0 break-all font-mono text-[10px]" title="请求 ID">{record.requestId}</span><CopyIdButton value={record.requestId} label="请求 ID" className="shrink-0" /></span>
           <Button variant="ghost" size="icon-xs" aria-label={`查看指令 ${record.requestId} 详情`} title="查看记录详情" onClick={() => onDetails(record)}><MoreHorizontal /></Button>

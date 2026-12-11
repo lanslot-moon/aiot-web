@@ -3,15 +3,15 @@ import { cn } from '@/lib/utils';
 
 const states: Record<StreamStatus, { label: string; light: string }> = {
   live: {
-    label: '设备响应已连接',
+    label: '回执订阅已连接',
     light: 'bg-emerald-500 ring-emerald-500/15 shadow-[0_0_6px_1px_var(--color-emerald-500)]',
   },
   connecting: {
-    label: '正在连接设备响应',
+    label: '正在订阅回执',
     light: 'bg-amber-500 ring-amber-500/15 motion-safe:animate-pulse',
   },
   reconnecting: {
-    label: '设备响应正在重连',
+    label: '回执订阅正在重连',
     light: 'bg-amber-500 ring-amber-500/15 motion-safe:animate-pulse',
   },
   blocked: {
