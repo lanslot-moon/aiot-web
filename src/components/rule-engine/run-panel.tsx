@@ -35,6 +35,11 @@ const panelActions = [
 type Tab = (typeof panelActions)[number][0];
 type Issue = { path: string; message: string; code: string };
 
+const skipReasons: Record<string, string> = {
+  OUTSIDE_EFFECTIVE_PERIOD: '不在生效时段',
+  PROPERTY_NOT_SUBSCRIBED: '未订阅该上报属性',
+};
+
 export function RunPanel({
   projectId,
   rule,
@@ -217,6 +222,9 @@ export function RunPanel({
                     const [date, time] = timestamp.split(' ');
                     const newDay = i === 0 || date !== formatDateTime(steps[i - 1].time).split(' ')[0];
                     const nodes = step.decision.path.map(visit => nodeNames.get(visit.nodeId) ?? visit.nodeId);
+                    const reason = step.decision.condition.reason;
+                    const skipped = step.decision.condition.type === 'SKIPPED';
+                    const label = skipped ? (reason ? `已跳过 · ${skipReasons[reason] ?? reason}` : '已跳过') : nodes[nodes.length - 1] ?? '未经过规则节点';
                     const type = step.deadline ? '到期检查' : '设备样本';
                     return (
                       <li key={i}>
@@ -228,7 +236,8 @@ export function RunPanel({
                         )}
                         <button
                           type="button"
-                          className="group flex min-h-10 w-full items-center gap-2 px-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @lg:gap-3"
+                          disabled={!nodes.length}
+                          className="group flex min-h-10 w-full items-center gap-2 px-3 text-left transition-colors enabled:hover:bg-muted/60 focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @lg:gap-3"
                           onClick={() => { onTrace(step.decision); setTab(null); }}
                         >
                           <span aria-hidden="true" className="relative grid w-3.5 shrink-0 self-stretch place-items-center before:absolute before:inset-y-0 before:w-px before:bg-border">
@@ -236,14 +245,17 @@ export function RunPanel({
                           </span>
                           <span title={timestamp} className="shrink-0 tabular-nums text-muted-foreground">{time ?? timestamp}</span>
                           <span className="sr-only @sm:not-sr-only @sm:shrink-0 @sm:text-muted-foreground">{type}</span>
-                          <span className="min-w-0 flex-1 truncate font-medium" title={nodes.join(' → ')}>{nodes[nodes.length - 1] ?? '未经过规则节点'}</span>
+                          <span className={skipped ? 'min-w-0 flex-1 py-1 text-muted-foreground' : 'min-w-0 flex-1 truncate font-medium'}
+                            title={skipped ? label : nodes.join(' → ')}>{label}</span>
                           {step.plans.length > 0 ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
                               <Zap aria-hidden="true" className="size-3" />{step.plans.length}<span className="sr-only"> 个预计动作</span>
                             </span>
                           ) : <span className="px-2 text-muted-foreground/70"><span aria-hidden="true">—</span><span className="sr-only">0 个预计动作</span></span>}
-                          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60 group-hover:text-foreground" />
-                          <span className="sr-only">在画布查看路径</span>
+                          {nodes.length > 0 ? <>
+                            <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60 group-hover:text-foreground" />
+                            <span className="sr-only">在画布查看路径</span>
+                          </> : <span aria-hidden="true" className="w-3.5 shrink-0" />}
                         </button>
                       </li>
                     );
