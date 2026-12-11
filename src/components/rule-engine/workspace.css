@@ -1,4 +1,7 @@
 .rule-workspace {
+  --execution-normal: var(--rule-trigger);
+  --execution-alert: #c43137;
+  --execution-recovery: var(--rule-trace);
   --rule-accent: #4c54bf;
   --rule-trigger: #226da5;
   --rule-condition: #6750ac;
@@ -13,6 +16,7 @@
 }
 
 .dark .rule-workspace {
+  --execution-alert: #ff868b;
   --rule-accent: #adb1ff;
   --rule-trigger: #84c9ff;
   --rule-condition: #c2a9ff;
@@ -37,6 +41,12 @@
   height: max(340px, calc(100dvh - 19rem));
   position: relative;
   isolation: isolate;
+}
+
+.cn-dialog-content.rule-execution-dialog[data-slot='dialog-content'] {
+  width: calc(100vw - 1.5rem);
+  max-width: none;
+  height: calc(100dvh - 1.5rem);
 }
 
 .rule-canvas .react-flow {
@@ -136,6 +146,14 @@
 .rule-visited .rule-node {
   box-shadow: 0 0 0 3px var(--rule-trace);
 }
+.rule-execution-normal { --route-color: var(--execution-normal); }
+.rule-execution-alert { --route-color: var(--execution-alert); }
+.rule-execution-recovery { --route-color: var(--execution-recovery); }
+:is(.rule-execution-normal, .rule-execution-alert, .rule-execution-recovery) .rule-node {
+  border-color: var(--route-color);
+  box-shadow: 0 0 0 2px var(--route-color);
+}
+.rule-execution-idle .rule-node { opacity: .55; }
 .rule-outlet {
   position: absolute;
   right: 0;

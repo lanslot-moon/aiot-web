@@ -28,7 +28,9 @@ export type Page<T> = { items: T[]; nextCursor: string | null; hasMore: boolean 
 export type Capabilities = { nodePorts: Record<string, string[]> | null; actionTypes: string[] };
 export type Decision = {
   condition: { type: string; reason?: string };
-  path: { nodeId: string; port: string | null }[];
+  path: { nodeId: string; port: string | null; condition?: { type: string; reason?: string } | null }[];
+  channel?: string | null;
+  window?: { startTime: number; endTime: number; count: number; value: number | null } | null;
 };
 export type SimulationStep = {
   time: number;
@@ -40,6 +42,9 @@ export type Execution = {
   executionId: string;
   occurredAt: number;
   versionId: string;
+  triggerId: string;
+  scopeKey: string;
+  suppressionReason?: string | null;
   decision: Decision;
 };
 

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
-import { CalendarDays, Check, ChevronRight, Ellipsis, FlaskConical, History, List, Settings2, Trash2, Zap } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, Ellipsis, FlaskConical, History, List, Search, Settings2, Trash2, Zap } from 'lucide-react';
 import useSWR, { type SWRResponse } from 'swr';
 import { Button } from '@/components/ui/button';
 import { GatewayDataTable } from '@/components/tables/data-table/DataTable';
 import { RuleStatus } from './rule-status';
-import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { VersionCanvas } from './flow-canvas';
 import { initialSample } from './simulation-sample';
 import { SimulationForm } from './simulation-form';
@@ -24,7 +24,7 @@ import {
   type SimulationStep,
   type Version,
 } from '@/api/rule-engine/client';
-import { portLabels } from './graph';
+import { ExecutionHistoryList } from './execution-history-list';
 
 
 const panelActions = [
@@ -293,9 +293,9 @@ export function RunPanel({
         </div>
       )}
       {tab === 'history' && (
-        <div className="space-y-2 py-2">
+        <div className="space-y-3 text-sm">
           <form
-            className="flex gap-2"
+            className="flex items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               const nextFilter = device.trim();
@@ -307,39 +307,23 @@ export function RunPanel({
               }
             }}
           >
-            <Input
-              className="rule-filter-field"
-              aria-label="设备编号"
-              placeholder="按设备编号筛选"
-              value={device}
-              onChange={(e) => setDevice(e.target.value)}
-            />
-            <Button variant="outline">查询记录</Button>
+            <InputGroup className="h-9! flex-1 rounded-lg!">
+              <InputGroupAddon><Search aria-hidden className="size-4" /></InputGroupAddon>
+              <InputGroupInput aria-label="设备编号" placeholder="按设备编号筛选"
+                value={device} onChange={(e) => setDevice(e.target.value)} />
+            </InputGroup>
+            <Button type="submit" variant="outline" className="shrink-0">查询记录</Button>
           </form>
-          {history.isLoading && <p>正在加载执行记录…</p>}
-          {history.error && <p role="alert">{history.error.message}</p>}
+          {history.isLoading && <p role="status" className="py-6 text-center text-muted-foreground">正在加载运行记录…</p>}
+          {history.error && <p role="alert" className="text-destructive">{history.error.message}</p>}
           {history.data?.items.length === 0 && (
-            <p className="text-sm text-muted-foreground">当前条件下没有执行记录。</p>
+            <p role="status" className="rounded-lg border border-dashed py-8 text-center text-muted-foreground">
+              {deviceFilter ? '未找到这台设备的运行记录' : '暂无运行记录'}
+            </p>
           )}
-          {history.data?.items.map((row) => (
-            <details key={row.executionId} className="rounded border p-2 text-sm">
-              <summary>
-                {formatDateTime(row.occurredAt)} ·{' '}
-                {row.decision.condition?.reason ?? row.decision.condition?.type}
-              </summary>
-              <p className="mt-2 break-all text-muted-foreground">
-                执行 {row.executionId} · 版本 {row.versionId}
-              </p>
-              <ol className="mt-2 space-y-1">
-                {row.decision.path.map((visit, i) => (
-                  <li key={i}>
-                    {visit.nodeId}
-                    {visit.port && ' → ' + (portLabels[visit.port] ?? visit.port)}
-                  </li>
-                ))}
-              </ol>
-            </details>
-          ))}
+          {!!history.data?.items.length && (
+            <ExecutionHistoryList rows={history.data.items} versions={firstPage.data} projectId={projectId} ruleId={rule.ruleId} />
+          )}
           <Pager cursor={cursor} next={history.data?.nextCursor} onChange={setCursor} />
         </div>
       )}
@@ -405,10 +389,10 @@ export function RunPanel({
         </AlertDialogContent>
       </AlertDialog>
       <Sheet open={tab !== null} onOpenChange={open => { if (!open) setTab(null); }}>
-          <SheetContent style={tab === 'simulate' || tab === 'versions' ? { width: tab === 'versions' && preview ? 'min(100%, 70rem)' : 'min(100%, 44rem)', maxWidth: '100%' } : undefined} className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+          <SheetContent style={{ width: tab === 'versions' && preview ? 'min(100%, 70rem)' : 'min(100%, 44rem)', maxWidth: '100%' }} className="gap-0">
             <SheetHeader className="border-b pr-12">
-              <SheetTitle>{panelActions.find(([key]) => key === tab)?.[1]}</SheetTitle>
-              {tab === 'history' && <SheetDescription>查看此规则实际执行的时间、版本和节点路径。</SheetDescription>}
+              <SheetTitle>{tab === 'history' ? '运行记录' : panelActions.find(([key]) => key === tab)?.[1]}</SheetTitle>
+              {tab === 'history' && <SheetDescription>{rule.name}</SheetDescription>}
             </SheetHeader>
             <div className="min-h-0 overflow-y-auto p-4">
               {content}

@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Background,
   ConnectionLineType,
   Controls,
+  getNodesBounds,
   Handle,
   MarkerType,
   MiniMap,
@@ -19,10 +20,11 @@ import type {
   OnEdgesChange,
   OnNodesChange,
 } from '@xyflow/react';
-import { WandSparkles } from 'lucide-react';
+import { WandSparkles, X } from 'lucide-react';
 import { SmartEdgeProvider, SmartSmoothStepEdge } from '@tisoap/react-flow-smart-edge';
 import { Button } from '@/components/ui/button';
-import type { Capabilities, Decision, Version } from '@/api/rule-engine/client';
+import { cn } from '@/lib/utils';
+import type { Capabilities, Decision, RuleNode, Version } from '@/api/rule-engine/client';
 import { addableKinds, editorKind, graphNodes, graphEdge, kinds, nodeIcons, type EditorKind, nodeSummary, portLabels, ports, type FlowEdge, type FlowNode } from './graph';
 import { cardSize, gridSize } from './layout';
 import '@xyflow/react/dist/style.css';
@@ -253,39 +255,107 @@ export function FlowCanvas({
   );
 }
 
-export function VersionCanvas({ version }: { version: Version }) {
+type TraceTone = 'normal' | 'alert' | 'recovery';
+const traceLabels: Record<TraceTone, string> = { normal: '已执行', alert: '异常', recovery: '恢复' };
+
+function executionGraph(version: Version, trace?: Decision) {
+  const visited = new Map<string, TraceTone>();
+  const traversed = new Map<string, TraceTone>();
+  let tone: TraceTone = 'normal';
+  for (const [i, visit] of (trace?.path ?? []).entries()) {
+    if (visit.port === 'ASSERT' || visit.condition?.type === 'ERROR') tone = 'alert';
+    if (visit.port === 'RESOLVE') tone = 'recovery';
+    visited.set(visit.nodeId, tone);
+    const target = trace?.path[i + 1];
+    if (target) traversed.set(JSON.stringify([visit.nodeId, visit.port, target.nodeId]), tone);
+  }
+  const nodes = graphNodes(version.definition).map(node => ({
+    ...node,
+    className: trace ? 'rule-execution-' + (visited.get(node.id) ?? 'idle') : undefined,
+  }));
+  const edges = version.definition.relations.map(relation => {
+    const used = traversed.get(JSON.stringify([relation.fromNodeId, relation.fromPort, relation.toNodeId]));
+    const color = used ? 'var(--execution-' + used + ')' : 'var(--rule-wire)';
+    return {
+      ...graphEdge(relation),
+      animated: !!used,
+      style: { stroke: color, strokeWidth: used ? 3.5 : 1.7, opacity: trace && !used ? 0.4 : 1 },
+      markerEnd: { type: MarkerType.ArrowClosed, color },
+    };
+  });
+  return { nodes, edges, tones: new Set([...visited.values(), ...traversed.values()]) };
+}
+
+export function VersionCanvas({ version, trace, renderNodeDetails, fillSpace, extraControls }: {
+  version: Version; trace?: Decision; renderNodeDetails?: (node: RuleNode) => ReactNode;
+  fillSpace?: boolean; extraControls?: ReactNode;
+}) {
+  const canvasId = useId();
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string>();
-  const nodes = useMemo(() => graphNodes(version.definition), [version.definition]);
-  const edges = useMemo(() => version.definition.relations.map(relation => ({
-    ...graphEdge(relation),
-    markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--rule-wire)' },
-  })), [version.definition]);
-  const selected = nodes.find(node => node.id === selectedId);
+  const { nodes, edges, tones } = useMemo(() => executionGraph(version, trace), [version, trace]);
+  const selected = version.definition.nodes.find(node => node.nodeId === selectedId);
+  const selectedKind = selected && editorKind(selected.config);
+  const SelectedIcon = selectedKind && nodeIcons[selectedKind];
+  function openAtReadingSize(flow: ReactFlowInstance<FlowNode, FlowEdge>) {
+    const canvas = canvasRef.current;
+    const start = nodes.find(node => node.id === trace?.path[0]?.nodeId)
+      ?? nodes.find(node => node.id === version.definition.entryNodeId) ?? nodes[0];
+    if (!canvas || !start) return;
+    const bounds = getNodesBounds(nodes.map(node => ({ ...node, ...cardSize })));
+    const { clientWidth: width, clientHeight: height } = canvas;
+    const margin = 24;
+    const x = bounds.width + 2 * margin <= width
+      ? (width - bounds.width) / 2 - bounds.x
+      : Math.min(margin - bounds.x, Math.max(width - margin - bounds.x - bounds.width, margin - start.position.x));
+    const y = bounds.height + 2 * margin <= height
+      ? (height - bounds.height) / 2 - bounds.y
+      : (height - cardSize.height) / 2 - start.position.y;
+    void flow.setViewport({ x, y, zoom: 1 });
+  }
   return (
-    <div className="rule-workspace grid gap-3">
-      <div className="rule-canvas overflow-hidden rounded-lg border" style={{ height: 'clamp(18rem, 52dvh, 40rem)' }}>
+    <div className={cn('rule-workspace grid gap-3', fillSpace && 'min-h-0 grid-rows-[auto_minmax(0,1fr)]')}>
+      {trace && <div aria-label="路径图例" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {Array.from(tones).map(tone => <span key={tone} className="inline-flex items-center gap-1.5">
+          <span aria-hidden className="w-4 border-t-2 border-dashed" style={{ borderColor: 'var(--execution-' + tone + ')' }} />{traceLabels[tone]}
+        </span>)}
+        <span className="inline-flex items-center gap-1.5"><span aria-hidden className="h-px w-4 bg-muted-foreground/50" />未经过</span>
+      </div>}
+      <div ref={canvasRef} className="rule-canvas overflow-hidden rounded-lg border" style={{ height: fillSpace ? '100%' : 'clamp(18rem, 52dvh, 40rem)' }}>
         <SmartEdgeProvider nodes={nodes} options={routingOptions}>
           <ReactFlow<FlowNode, FlowEdge>
-            id={'preview-' + version.versionId}
+            id={canvasId}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
             defaultEdgeOptions={edgeOptions} nodesDraggable={false} nodesConnectable={false}
             edgesReconnectable={false} deleteKeyCode={null}
             onNodeClick={(_, node) => setSelectedId(node.id)}
             onPaneClick={() => setSelectedId(undefined)}
-            fitView fitViewOptions={fitOptions} minZoom={0.1} maxZoom={2}
+            fitView={!fillSpace} onInit={fillSpace ? openAtReadingSize : undefined}
+            fitViewOptions={fitOptions} minZoom={0.1} maxZoom={2}
             ariaLabelConfig={labels}
           >
             <Background gap={gridSize * 2} size={1} />
-            <Controls position="top-right" orientation="horizontal" fitViewOptions={fitOptions} showInteractive={false} />
+            <Controls position="top-right" orientation="horizontal" fitViewOptions={fitOptions} showInteractive={false}>{extraControls}</Controls>
           </ReactFlow>
         </SmartEdgeProvider>
+        {renderNodeDetails && selected && (
+          <section key={selected.nodeId} aria-label={selected.name + ' · 本次执行'}
+            className="absolute bottom-2 left-2 z-10 flex max-h-[48%] w-80 max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-xl border bg-popover text-sm text-popover-foreground shadow-md">
+            <div data-kind={selectedKind} className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+              {SelectedIcon && <span className="rule-node-icon shrink-0 text-(--node-ink)"><SelectedIcon aria-hidden size={14} /></span>}
+              <h4 className="min-w-0 flex-1 truncate font-medium" title={selected.name}>{selected.name}</h4>
+              <Button type="button" size="icon-xs" variant="ghost" aria-label="关闭节点详情" onClick={() => setSelectedId(undefined)}><X /></Button>
+            </div>
+            <div className="min-h-0 overflow-auto overscroll-contain px-3 py-2.5">{renderNodeDetails(selected)}</div>
+          </section>
+        )}
       </div>
-      {selected ? (
+      {!renderNodeDetails && selected ? (
         <section className="grid min-w-0 gap-2">
-          <h4 className="text-sm font-medium">{selected.data.name} · 节点配置</h4>
-          <pre className="overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(selected.data.config, null, 2)}</pre>
+          <h4 className="text-sm font-medium">{selected.name} · 节点配置</h4>
+          <pre className="overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(selected.config, null, 2)}</pre>
         </section>
-      ) : <p className="text-xs text-muted-foreground">点击节点查看发布时的配置。</p>}
+      ) : !trace && <p className="text-xs text-muted-foreground">点击节点查看发布时的配置。</p>}
     </div>
   );
 }
