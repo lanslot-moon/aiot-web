@@ -11,7 +11,7 @@ import { useIam } from '@/context/iam-context/identity';
 import { cn } from '@/lib/utils';
 export function PolicySelect({ value, options, onValueChange, disabled, label, placeholder, required, errorMessage }: {
   value: string | null;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; disabled?: boolean }[];
   onValueChange: (value: string) => void;
   disabled?: boolean;
   label: string;
@@ -42,8 +42,8 @@ export function PolicySelect({ value, options, onValueChange, disabled, label, p
           <span className="truncate">{options.find(option => option.value === value)?.label ?? value ?? placeholder}</span>
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className="rounded-md!" alignItemWithTrigger={false}>
-        {options.map(option => <SelectItem key={option.value} value={option.value}><span className="truncate">{option.label}</span></SelectItem>)}
+      <SelectContent className={cn('rounded-md!', options.some(option => option.disabled) && 'min-w-64!')} alignItemWithTrigger={false}>
+        {options.map(option => <SelectItem key={option.value} value={option.value} disabled={option.disabled}><span className="truncate">{option.label}</span></SelectItem>)}
       </SelectContent>
     </Select>
     {message && <p id={messageId} role="alert" className="text-sm text-destructive">{message}</p>}

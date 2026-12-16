@@ -1,3 +1,4 @@
+import type { UpstreamFields } from './upstream-fields';
 import { useContext, useRef, useState, type ReactNode } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import useSWR from 'swr';
@@ -14,7 +15,6 @@ import { ReadOnlyForm } from './form-mode';
 import {
   Choice,
   FieldValue,
-  HttpMappingFields,
   MappingFields,
   TextField,
 } from './node-fields';
@@ -31,13 +31,13 @@ type ActionTab = keyof typeof mappingLabels | 'timing';
 
 export function ActionFields({
   projectId,
-  outputFields,
+  upstream,
   action,
   nameField,
   change,
 }: {
   projectId: string;
-  outputFields: string[];
+  upstream: UpstreamFields;
   action: JsonObject;
   nameField: ReactNode;
   change: (action: JsonObject) => void;
@@ -195,7 +195,7 @@ export function ActionFields({
             const mapping = action[key];
             const props = {
               parameterLabel: mappingLabels[key],
-              outputFields,
+              upstream,
               value: isObject(mapping) ? mapping : {},
               change: (value: JsonObject) => change({ ...action, [key]: value }),
             };
@@ -203,11 +203,11 @@ export function ActionFields({
               <TabsContent key={key} value={key} keepMounted
                 className="min-w-0 max-h-[min(40dvh,22rem)] overflow-auto"
                 onInvalidCapture={event => revealInvalid(key, event)}>
-                {command || readOnly ? (
-                  <MappingFields command {...props} />
-                ) : (
-                  <HttpMappingFields {...props} headers={key === 'headers'} />
-                )}
+                <MappingFields
+                  key={command ? JSON.stringify([action.targets, action.identifier]) : key}
+                  {...props}
+                  headers={key === 'headers'}
+                />
               </TabsContent>
             );
           })}

@@ -107,11 +107,11 @@ export function ScopePicker({ projectId, scope, onChange, devicesOnly = false }:
           ))}
         </div>}
         <div className="flex min-w-0 grow sm:max-w-md">
-          <SearchFieldSelect label="范围查询字段" options={fields} value={field}
+          <SearchFieldSelect label="范围查询字段" options={fields} value={field} className="h-9!"
             onChange={next => { rememberNames(); resetSearch(next); }} />
           <div className="relative min-w-0 flex-1">
             <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input aria-label="范围搜索" className="rounded-l-none! pl-9!" value={text}
+            <Input aria-label="范围搜索" className="h-9! rounded-l-none! pl-9!" value={text}
               placeholder={'搜索' + fields.find(f => f.value === field)?.label}
               onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
               onChange={e => { rememberNames(); setText(e.target.value); }} />

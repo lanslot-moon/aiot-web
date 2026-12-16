@@ -1,7 +1,8 @@
+import { fieldSources, knownFields, type UpstreamFields } from './upstream-fields';
 import { events } from './event-names';
 import { useContext, useRef, useState, type ReactNode } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { Field, Input, Choice as ProjectSelect } from '@/components/ota/shared';
+import { RowActions } from './row-actions';
+import { Field, Help, Input, Choice as ProjectSelect } from '@/components/ota/shared';
 import {
   Select,
   SelectTrigger,
@@ -12,7 +13,6 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 
-import { Button } from '@/components/ui/button';
 import type { Json, JsonObject } from '@/api/rule-engine/client';
 import { isObject } from './graph';
 import { ReadOnlyForm } from './form-mode';
@@ -107,6 +107,7 @@ export function ListField({
   );
 }
 export function Choice({
+  disabledReasons,
   label,
   value,
   options,
@@ -115,6 +116,7 @@ export function Choice({
   label: string;
   value: Json | undefined;
   options: Record<string, string>;
+  disabledReasons?: Record<string, string>;
   change: (v: string) => void;
 }) {
   if (useContext(ReadOnlyForm))
@@ -124,7 +126,10 @@ export function Choice({
       <ProjectSelect
         label={label}
         value={String(value ?? '')}
-        options={Object.entries(options).map(([value, label]) => ({ value, label }))}
+        options={Object.entries(options).map(([value, label]) => {
+          const reason = disabledReasons?.[value];
+          return { value, label: reason ? label + '（' + reason + '）' : label, disabled: !!reason };
+        })}
         onValueChange={change}
       />
     </Field>
@@ -356,40 +361,37 @@ export function DetectionBranch({
     </fieldset>
   );
 }
-const fieldSources: Record<string, string> = {
-  output: '前面节点的输出',
-  sourceEvent: '本次设备上报',
-  enrichment: '补充数据',
-  trigger: '触发信息',
-  window: '窗口统计',
-};
-
-const triggerFields = { deviceId: '上报设备 ID', productId: '上报产品 ID', eventType: '事件类型', eventIdentifier: '物模型事件标识' };
-const windowFields = { startTime: '窗口开始时间', endTime: '窗口结束时间', count: '样本数', value: '统计值' };
-
-function knownFields(source: string, outputs: string[]): Record<string, string> | undefined {
-  if (source === 'trigger') return triggerFields;
-  if (source === 'window') return windowFields;
-  if (source === 'output') return Object.fromEntries(outputs.map(key => [key, key]));
-}
-
-function MappedField({ expression, outputs, change }: {
-  expression: JsonObject; outputs: string[]; change: (path: string | number | null) => void;
+function MappedField({ expression, outputs, change, blank }: {
+  expression: JsonObject; outputs: UpstreamFields; change: (path: string | number | null) => void; blank: boolean;
 }) {
   const options = knownFields(String(expression.source), outputs);
   const readOnly = useContext(ReadOnlyForm);
-  if (!options) return <TextField label="来源字段" value={expression.path} change={change} />;
+  if (!options) {
+    const placeholder = expression.source === 'sourceEvent' ? '请输入上报字段路径' : '请重新选择取值来源';
+    return <TextField label="来源字段" placeholder={placeholder} required={!blank} value={expression.path} change={change} />;
+  }
   const path = String(expression.path ?? '');
   if (readOnly) return <FieldValue label="来源字段" value={options[path] ?? path} />;
-  return <Field title="来源字段" required>
-    <ProjectSelect label="来源字段" value={path || null} required
-      placeholder={Object.keys(options).length ? '选择字段' : '暂无可用字段'}
-      options={Object.entries(options).map(([value, label]) => ({ value, label }))} onValueChange={change} />
-    {expression.source === 'output' && !outputs.length &&
-      <p className="mt-1 text-xs text-muted-foreground">当前上游路径没有共同的输出字段。</p>}
-    {path && !Object.prototype.hasOwnProperty.call(options, path) &&
-      <p className="mt-1 text-xs text-muted-foreground">已有映射：{path}。请核对该字段是否可用。</p>}
-  </Field>;
+  const choices = Object.entries(options).map(([value, label]) => ({ value, label }));
+  const unavailable = path && !Object.prototype.hasOwnProperty.call(options, path);
+  const hint = unavailable
+    ? '已有映射「' + path + '」不在当前可选字段中，请核对字段或更换取值来源。'
+    : !choices.length ? '请先配置对应的上游节点，或更换取值来源。' : '';
+  return (
+    <Field title="来源字段" required={!blank}>
+      <div className="flex min-h-10 items-center">
+        {choices.length ? (
+          <div className="min-w-0 flex-1">
+            <ProjectSelect label="来源字段" value={path || null} placeholder="请选择来源字段"
+              options={choices} onValueChange={change} />
+          </div>
+        ) : (
+          <span className="min-w-0 truncate pl-2.5 text-xs text-muted-foreground">{path || '暂无可用字段'}</span>
+        )}
+        {hint && <Help label="来源字段"><p className="wrap-anywhere">{hint}</p></Help>}
+      </div>
+    </Field>
+  );
 }
 
 function emptyText(): JsonObject {
@@ -398,64 +400,64 @@ function emptyText(): JsonObject {
 
 function MappingValue({
   expr,
-  command,
-  outputFields,
+  upstream,
   change,
-  httpRow,
+  blank = false,
 }: {
   expr: Json;
-  command: boolean;
-  outputFields: string[];
+  upstream: UpstreamFields;
   change: (next: Json) => void;
-  httpRow?: { blank: boolean };
+  blank?: boolean;
 }) {
-  const blank = httpRow?.blank ?? false;
+  const readOnly = useContext(ReadOnlyForm);
   const constant =
     isObject(expr) && expr.type === 'constant' && isObject(expr.value) ? expr.value : null;
   return (
     <>
-      {command && (
-        <Choice
-          label="取值来源"
-          value={
-            constant ? 'constant' : isObject(expr) && expr.type === 'field' ? expr.source : 'custom'
-          }
-          options={{
-            ...(!constant && !(isObject(expr) && expr.type === 'field')
-              ? { custom: '自定义表达式' }
-              : {}),
-            constant: '填写固定值',
-            ...fieldSources,
-          }}
-          change={(source) =>
-            change(source === 'constant' ? emptyText() : { type: 'field', source, path: '' })
-          }
-        />
-      )}
-      {command && isObject(expr) && expr.type === 'field' ? (
-        <MappedField
-          expression={expr}
-          outputs={outputFields}
-          change={(path) => change({ ...expr, path })}
-        />
+      <Choice
+        label="取值来源"
+        disabledReasons={{
+          output: Object.keys(upstream.output).length ? '' : '暂无上游输出',
+          window: upstream.window ? '' : '暂无上游窗口',
+        }}
+        value={
+          constant ? 'constant' : isObject(expr) && expr.type === 'field' ? expr.source : 'custom'
+        }
+        options={{
+          ...(!constant && !(isObject(expr) && expr.type === 'field')
+            ? { custom: '自定义表达式' }
+            : {}),
+          constant: '填写固定值',
+          ...fieldSources,
+        }}
+        change={(source) =>
+          change(source === 'constant' ? emptyText() : { type: 'field', source, path: '' })
+        }
+      />
+      {isObject(expr) && expr.type === 'field' ? (
+        <>
+          {!readOnly && (
+            <Field title="值类型">
+              <span className="flex min-h-10 items-center px-2.5 text-xs text-muted-foreground">跟随来源</span>
+            </Field>
+          )}
+          <MappedField blank={blank} expression={expr} outputs={upstream}
+            change={(path) => change({ ...expr, path })} />
+        </>
       ) : constant &&
         isObject(expr) &&
         (constant.type === 'text' ||
           constant.type === 'number' ||
-          (command && constant.type === 'boolean')) ? (
+          constant.type === 'boolean') ? (
         <>
           <Choice
             label="值类型"
             value={constant.type}
-            options={
-              command
-                ? { text: '文本', number: '数值', boolean: '布尔值' }
-                : { text: '文本', number: '数值' }
-            }
+            options={{ text: '文本', number: '数值', boolean: '布尔值' }}
             change={(type) =>
               change({
                 ...expr,
-                value: { type, value: type === 'number' ? (httpRow ? null : 0) : type === 'boolean' ? false : '' },
+                value: { type, value: type === 'number' ? null : type === 'boolean' ? false : '' },
               })
             }
           />
@@ -468,9 +470,9 @@ function MappingValue({
             />
           ) : (
             <TextField
-              label={command ? '发送的值' : '写入值'}
+              label="发送的值"
               required={!blank}
-              placeholder={blank ? '值' : undefined}
+              placeholder={constant.type === 'number' ? '请输入数值' : '请输入文本'}
               value={constant.value}
               numeric={constant.type === 'number'}
               change={(v) => change({ ...expr, value: { ...constant, value: v } })}
@@ -484,9 +486,10 @@ function MappingValue({
   );
 }
 
-type HttpRow = { id: number; name: string; expr: Json };
+type MappingRow = { id: number; name: string; expr: Json };
 
-function isBlankRow({ name, expr }: HttpRow) {
+function isBlankRow({ name, expr }: MappingRow) {
+  if (isObject(expr) && expr.type === 'field') return !name.trim() && !String(expr.path ?? '').trim();
   return (
     !name.trim() &&
     isObject(expr) &&
@@ -496,19 +499,20 @@ function isBlankRow({ name, expr }: HttpRow) {
   );
 }
 
-export function HttpMappingFields({
+export function MappingFields({
   value,
   change,
   parameterLabel,
-  outputFields,
+  upstream,
   headers,
 }: EditorProps & {
   parameterLabel: string;
-  outputFields: string[];
+  upstream: UpstreamFields;
   headers: boolean;
 }) {
+  const readOnly = useContext(ReadOnlyForm);
   // Keep row identity independent of the editable name, including incomplete and duplicate keys.
-  const [rows, setRows] = useState<HttpRow[]>(() => {
+  const [rows, setRows] = useState<MappingRow[]>(() => {
     const entries = Object.entries(value).map(([name, expr], id) => ({ id, name, expr }));
     return entries.length ? entries : [{ id: 0, name: '', expr: emptyText() }];
   });
@@ -527,7 +531,7 @@ export function HttpMappingFields({
     setRows(next);
   }
 
-  function update(row: HttpRow, patch?: Partial<Pick<HttpRow, 'name' | 'expr'>>) {
+  function update(row: MappingRow, patch?: Partial<Pick<MappingRow, 'name' | 'expr'>>) {
     const next = patch
       ? rows.map((item) => (item === row ? { ...row, ...patch } : item))
       : rows.filter((item) => item !== row);
@@ -537,6 +541,21 @@ export function HttpMappingFields({
       Object.fromEntries(
         next.filter((item) => item.name.trim()).map((item) => [item.name.trim(), item.expr]),
       ),
+    );
+  }
+
+  if (readOnly) {
+    const entries = Object.entries(value);
+    if (!entries.length) return <p className="text-sm text-muted-foreground">无{parameterLabel}</p>;
+    return (
+      <div className="grid gap-3">
+        {entries.map(([name, expr]) => (
+          <div key={name} className="rule-field-row min-w-0 border-b pb-3">
+            <FieldValue label={label} value={name} />
+            <MappingValue expr={expr} upstream={upstream} change={() => {}} />
+          </div>
+        ))}
+      </div>
     );
   }
 
@@ -571,123 +590,18 @@ export function HttpMappingFields({
                 />
               </Field>
               <MappingValue
-                command
-                httpRow={{ blank }}
+                blank={blank}
                 expr={row.expr}
-                outputFields={outputFields}
+                upstream={upstream}
                 change={(expr) => update(row, { expr })}
               />
             </div>
-            <div className="rule-http-actions flex w-16 shrink-0 py-1">
-              <Button type="button" size="icon" variant="ghost" title="插入一行"
-                aria-label={'在' + parameterLabel + '第' + (index + 1) + '行后插入一行'}
-                className="size-8! text-muted-foreground hover:text-primary"
-                onClick={() => insert(index)}>
-                <Plus />
-              </Button>
-              {(rows.length > 1 || !blank) && (
-                <Button type="button" size="icon" variant="ghost" title="删除此行"
-                  aria-label={'移除' + parameterLabel + ' ' + row.name}
-                  className="size-8! text-muted-foreground hover:text-destructive"
-                  onClick={() => update(row)}>
-                  <Trash2 />
-                </Button>
-              )}
-            </div>
+            <RowActions label={parameterLabel} index={index} name={row.name}
+              onInsert={() => insert(index)}
+              onRemove={rows.length > 1 || !blank ? () => update(row) : undefined} />
           </fieldset>
         );
       })}
-    </div>
-  );
-}
-
-export function MappingFields({
-  value,
-  change,
-  command = false,
-  parameterLabel = '输入参数',
-  outputFields = [],
-}: EditorProps & { command?: boolean; parameterLabel?: string; outputFields?: string[] }) {
-  const readOnly = useContext(ReadOnlyForm);
-  const nameLabel = command ? parameterLabel + '名' : '字段名称';
-  return (
-    <div className="grid gap-3">
-      {Object.entries(value).map(([key, expr]) => {
-        return (
-          <fieldset key={key} className="flex min-w-0 items-end gap-3 border-b pb-3">
-            <div className="rule-field-row min-w-0 flex-1">
-              {readOnly ? (
-                <FieldValue label={nameLabel} value={key} />
-              ) : (
-                <Field title={nameLabel} required>
-                  <Input
-                    aria-label={nameLabel}
-                    defaultValue={key}
-                    required
-                    onChange={(e) => {
-                      const v = e.target.value.trim();
-                      e.target.setCustomValidity(
-                        !v
-                          ? '请输入字段名称'
-                          : v !== key && Object.prototype.hasOwnProperty.call(value, v)
-                            ? '字段名称重复'
-                            : '',
-                      );
-                    }}
-                    onBlur={(e) => {
-                      const v = e.target.value.trim();
-                      if (v !== key && e.target.validity.valid)
-                        change(
-                          Object.fromEntries(
-                            Object.entries(value).map(([k, x]) => [k === key ? v : k, x]),
-                          ),
-                        );
-                    }}
-                  />
-                </Field>
-              )}
-              <MappingValue expr={expr} command={command} outputFields={outputFields}
-                change={(next) => change({ ...value, [key]: next })} />
-            </div>
-            {!readOnly && (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                title={command ? '移除参数' : '移除字段'}
-                aria-label={(command ? '移除参数 ' : '移除字段 ') + key}
-                className="size-9! shrink-0 text-muted-foreground hover:text-destructive max-sm:self-start"
-                onClick={() =>
-                  change(Object.fromEntries(Object.entries(value).filter(([k]) => k !== key)))
-                }
-              >
-                <Trash2 />
-              </Button>
-            )}
-          </fieldset>
-        );
-      })}
-      {readOnly && !Object.keys(value).length && (
-        <p className="text-sm text-muted-foreground">{command ? '无' + parameterLabel : '无输出字段'}</p>
-      )}
-      {!readOnly && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="justify-self-start"
-          onClick={() => {
-            let i = 1;
-            while (Object.prototype.hasOwnProperty.call(value, 'field' + i)) i++;
-            change({
-              ...value,
-              ['field' + i]: { type: 'constant', value: { type: 'text', value: '' } },
-            });
-          }}
-        >
-          {command ? '添加' + parameterLabel : '添加字段'}
-        </Button>
-      )}
     </div>
   );
 }

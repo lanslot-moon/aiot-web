@@ -1,5 +1,6 @@
 import type { Json, JsonObject } from '@/api/rule-engine/client';
 import { isObject } from './graph';
+import { fieldSources, knownFields, type UpstreamFields } from './upstream-fields';
 
 export const httpMethods = { GET: 'GET', POST: 'POST', PUT: 'PUT', DELETE: 'DELETE' };
 
@@ -13,20 +14,27 @@ const managedHeaders = new Set([
 ]);
 const credentialHeaders = new Set(['authorization', 'proxy-authorization', 'cookie', 'x-api-key']);
 
-function validateMapping(mapping: Json | undefined, label: string) {
+function validateMapping(mapping: Json | undefined, label: string, upstream: UpstreamFields) {
   if (!isObject(mapping)) throw new Error(label + '须为对象。');
   for (const [key, expression] of Object.entries(mapping)) {
     if (!key.trim()) throw new Error(label + '名称不能为空。');
-    if (
-      isObject(expression) && expression.type === 'field' &&
-      (typeof expression.path !== 'string' || !expression.path.trim())
-    )
-      throw new Error('请为' + label + '「' + key + '」选择或填写来源字段。');
+    const field = label + '「' + key + '」';
+    if (isObject(expression) && expression.type === 'constant') continue;
+    if (!isObject(expression) || expression.type !== 'field' || typeof expression.source !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(fieldSources, expression.source))
+      throw new Error(field + '的取值来源无效，请重新选择。');
+    const { source, path } = expression;
+    if (typeof path !== 'string' || !path.trim() || path.split('.').includes(''))
+      throw new Error('请为' + field + '选择或填写有效的来源字段。');
+    const options = knownFields(source, upstream);
+    const keyPath = source === 'output' ? path.split('.')[0] : path;
+    if (options && !Object.prototype.hasOwnProperty.call(options, keyPath))
+      throw new Error(field + '的来源字段「' + path + '」不可用，请重新选择。');
   }
   return mapping;
 }
 
-function validateHttp(action: JsonObject) {
+function validateHttp(action: JsonObject, upstream: UpstreamFields) {
   const address = typeof action.url === 'string' ? action.url.split('#', 1)[0] : '';
   if (
     !/^https:\/\/[^/?#@]+(?:[/?]|$)/i.test(address) ||
@@ -36,11 +44,11 @@ function validateHttp(action: JsonObject) {
     throw new Error('请填写不含登录信息的完整 HTTPS 地址，端口范围为 1–65535。');
   if (typeof action.method !== 'string' || !Object.prototype.hasOwnProperty.call(httpMethods, action.method))
     throw new Error('请选择请求方法。');
-  const body = validateMapping(action.body ?? {}, '请求体参数');
+  const body = validateMapping(action.body ?? {}, '请求体参数', upstream);
   if (action.method === 'GET' && Object.keys(body).length)
     throw new Error('GET 请求请使用查询参数，并清空请求体。');
-  const headers = validateMapping(action.headers ?? {}, '请求头');
-  const query = validateMapping(action.queryParams ?? {}, '查询参数');
+  const headers = validateMapping(action.headers ?? {}, '请求头', upstream);
+  const query = validateMapping(action.queryParams ?? {}, '查询参数', upstream);
   const names = new Set<string>();
   for (const key of Object.keys(headers)) {
     const name = key.toLowerCase();
@@ -61,7 +69,7 @@ function validateHttp(action: JsonObject) {
   }
 }
 
-export function validateAction(action: Json | undefined) {
+export function validateAction(action: Json | undefined, upstream: UpstreamFields) {
   if (!isObject(action)) throw new Error('请配置执行动作。');
   if (action.type === 'DEVICE_COMMAND') {
     if (
@@ -73,9 +81,9 @@ export function validateAction(action: Json | undefined) {
     if (action.sourceProductId != null) throw new Error('请将旧版动作转换为指定目标设备的命令。');
     if (typeof action.identifier !== 'string' || !action.identifier.trim())
       throw new Error('请填写物模型动作标识符。');
-    validateMapping(action.parameters, '输入参数');
+    validateMapping(action.parameters, '输入参数', upstream);
   } else if (action.type === 'HTTP_REQUEST') {
-    validateHttp(action);
+    validateHttp(action, upstream);
   } else return;
   const common = action.common;
   if (

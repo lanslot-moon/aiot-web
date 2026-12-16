@@ -241,10 +241,6 @@
   --dialog-width: 47.5rem;
   --icon-color: light-dark(#227665, #86cfbc);
 }
-.rule-dialog[data-kind='ACTION'][data-mode='edit'] {
-  /* Three input columns, plus the delete button (2.25rem) and its gap (0.75rem). */
-  --dialog-width: calc(3 * var(--rule-field-width) + 2 * var(--rule-field-column-gap) + 3rem + 2 * var(--dialog-pad));
-}
 .rule-dialog-header,
 .rule-dialog-footer {
   display: flex;
@@ -525,7 +521,7 @@
   border: 0;
   border-radius: 0;
   color: var(--muted-foreground);
-  font-size: .875rem;
+  font-size: .75rem;
   font-weight: 500;
   background: transparent;
   box-shadow: none;
@@ -547,7 +543,6 @@
 .rule-action-tabs [role='tab'].rule-action-timing {
   margin-inline-start: auto;
   gap: .375rem;
-  font-size: .75rem;
   font-weight: 400;
 }
 .rule-action-tabs .rule-action-timing svg {
@@ -584,7 +579,9 @@
 }
 .rule-bindings th:first-child { width: 30%; }
 .rule-bindings th:nth-child(3) { width: 6rem; }
-.rule-bindings th:nth-child(4) { width: 3rem; }
+.rule-bindings th:nth-child(4) { width: 4rem; text-align: center; }
+.rule-transform-fields th:nth-child(2) { width: 6rem; }
+.rule-transform-fields th:nth-child(3) { width: auto; }
 .rule-bindings td:not(:last-child) { border-right: 1px solid var(--border); }
 .rule-bindings td:has(input, button) { padding: 0 !important; }
 .rule-bindings td:nth-child(4) { text-align: center; }
@@ -615,8 +612,8 @@
 .rule-http-cells > div > :first-child {
   display: none;
 }
-:is(.rule-bindings, .rule-http-cells) :is(input, [role='combobox']) {
-  height: 2.5rem !important;
+:is(.rule-bindings, .rule-http-cells) :is(input[data-slot='input'], [role='combobox']) {
+  min-height: 2.5rem;
   border-radius: 0;
   border-color: transparent;
   background: transparent;
@@ -628,11 +625,6 @@
 }
 .rule-http-cells [aria-invalid='true'] {
   border-color: var(--destructive);
-}
-@media (hover: hover) and (pointer: fine) {
-  .rule-http-params fieldset:not(:hover):not(:focus-within) .rule-http-actions button + button {
-    opacity: 0;
-  }
 }
 @container (width < 36rem) {
   .rule-http-head {
@@ -649,7 +641,7 @@
     margin: .25rem .625rem 0;
     color: var(--muted-foreground);
   }
-  .rule-http-actions {
+  .rule-http-params .rule-row-actions {
     width: 2.5rem;
     flex-direction: column;
     align-items: center;

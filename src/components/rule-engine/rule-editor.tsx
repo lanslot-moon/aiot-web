@@ -39,7 +39,7 @@ import {
   type FlowEdge,
   type FlowNode,
 } from './graph';
-import { upstreamOutputFields } from './upstream-fields';
+import { emptyUpstream, upstreamFields } from './upstream-fields';
 import { FlowCanvas } from './flow-canvas';
 import { NodeDialog, SettingsDialog } from './edit-dialogs';
 import { RunPanel } from './run-panel';
@@ -81,7 +81,7 @@ export function RuleViewer({ projectId, rule }: { projectId: string; rule: Rule 
         <NodeDialog
           projectId={projectId}
           node={selected}
-          outputFields={selected.data.config.kind === 'ACTION' ? upstreamOutputFields(rule.definition, selected.id) : []}
+          upstream={selected.data.config.kind === 'ACTION' ? upstreamFields(rule.definition, selected.id) : emptyUpstream}
           onClose={() => setSelected(undefined)}
         />
       )}
@@ -149,9 +149,9 @@ export function RuleEditor({
   const selected = nodes.find((n) => n.selected);
   const edge = edges.find((e) => e.selected);
   const current = nodes.find((n) => n.id === nodeDialog?.id);
-  const outputFields = current?.data.config.kind === 'ACTION'
-    ? upstreamOutputFields(draft.definition, current.id)
-    : [];
+  const upstream = current?.data.config.kind === 'ACTION'
+    ? upstreamFields(draft.definition, current.id)
+    : emptyUpstream;
   function append(kind: Exclude<EditorKind, 'TRIGGER'>, drop?: { x: number; y: number }) {
     const nodeId =
       'n_' +
@@ -412,7 +412,7 @@ export function RuleEditor({
       {current && nodeDialog?.mode === 'view' && (
         <NodeDialog
           projectId={projectId}
-          outputFields={outputFields}
+          upstream={upstream}
           node={current}
           onClose={() => setNodeDialog(undefined)}
         />
@@ -420,7 +420,7 @@ export function RuleEditor({
       {current && nodeDialog?.mode === 'edit' && (
         <NodeDialog
           projectId={projectId}
-          outputFields={outputFields}
+          upstream={upstream}
           key={current.id}
           node={current}
           onClose={() => setNodeDialog(undefined)}

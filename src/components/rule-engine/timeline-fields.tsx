@@ -1,5 +1,4 @@
-import { Plus, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { RowActions } from './row-actions';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { events } from './event-names';
@@ -19,15 +18,20 @@ export function TimelineFields({ timeline, change }: { timeline: Timeline; chang
   function updateRow(key: number, patch: Partial<TimelineRow>) {
     change({ ...timeline, rows: rows.map(row => row.key === key ? { ...row, ...patch } : row) });
   }
-  function append() {
-    const previous = rows[rows.length - 1];
+  function insertSample(index: number) {
+    const previous = rows[index];
+    const following = rows[index + 1];
+    const start = previous ? Math.round(Number(previous.offset) * 1000) : 0;
+    const interval = following ? Math.floor((Math.round(Number(following.offset) * 1000) - start) / 2) : 30000;
     const row = {
       key: timelineKey(),
       source: previous?.source ?? { event: { eventType: 'deviceMessage.propertyReport' } },
-      offset: previous ? String((Math.round(Number(previous.offset) * 1000) + 30000) / 1000) : '0',
+      offset: previous ? String((start + interval) / 1000) : '0',
       fields: previous ? previous.fields.map(field => ({ ...field, key: timelineKey() })) : [newField()],
     };
-    change({ ...timeline, rows: [...rows, row] });
+    const next = [...rows];
+    next.splice(index + 1, 0, row);
+    change({ ...timeline, rows: next });
   }
   return (
     <div className="grid min-w-0 gap-4">
@@ -48,8 +52,9 @@ export function TimelineFields({ timeline, change }: { timeline: Timeline; chang
           <section key={row.key} aria-label={`样本 ${index + 1}`} className="grid gap-3 rounded-lg border p-4">
             <header className="flex items-center justify-between">
               <h4 className="text-sm font-medium">样本 {index + 1}</h4>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label={`删除样本 ${index + 1}`}
-                onClick={() => change({ ...timeline, rows: rows.filter(item => item.key !== row.key) })}><Trash2 /></Button>
+              <RowActions label="样本" index={index} atLimit={rows.length >= 256}
+                onInsert={() => insertSample(index)}
+                onRemove={() => change({ ...timeline, rows: rows.filter(item => item.key !== row.key) })} />
             </header>
             <div className="grid grid-cols-2 gap-3">
               <label className={fieldLabel}>第几秒上报<Input required type="number" min="0" step="0.001" value={row.offset}
@@ -87,17 +92,28 @@ export function TimelineFields({ timeline, change }: { timeline: Timeline; chang
                   </select> : <Input required={type === 'number'} type={type === 'number' ? 'number' : 'text'} step="any"
                     value={simple ? field.input : '在 JSON 中编辑'} readOnly={!simple} onChange={e => changeField(field.key, { input: e.target.value })} />}
                 </label>
-                <Button type="button" size="icon-sm" variant="ghost" aria-label={`删除字段 ${fieldIndex + 1}`}
-                  className="col-start-3 row-start-1 sm:col-auto sm:row-auto"
-                  onClick={() => updateRow(row.key, { fields: row.fields.filter(item => item.key !== field.key) })}><Trash2 /></Button>
+                <div className="col-start-3 row-start-1 sm:col-auto sm:row-auto">
+                  <RowActions label="字段" index={fieldIndex} atLimit={row.fields.length >= 256}
+                    onInsert={() => {
+                      const fields = [...row.fields];
+                      fields.splice(fieldIndex + 1, 0, newField());
+                      updateRow(row.key, { fields });
+                    }}
+                    onRemove={() => updateRow(row.key, { fields: row.fields.filter(item => item.key !== field.key) })} />
+                </div>
               </div>;
             })}
-            <Button type="button" size="sm" variant="ghost" className="justify-self-start" disabled={row.fields.length >= 256}
-              onClick={() => updateRow(row.key, { fields: [...row.fields, newField()] })}><Plus />添加字段</Button>
+            {!row.fields.length && <div className="flex items-center justify-between text-xs text-muted-foreground">
+              暂无上报字段
+              <RowActions label="字段" index={-1} onInsert={() => updateRow(row.key, { fields: [newField()] })} />
+            </div>}
           </section>
         );
       })}
-      <Button type="button" variant="outline" disabled={rows.length >= 256} onClick={append}><Plus />添加样本</Button>
+      {!rows.length && <div className="flex items-center justify-between text-xs text-muted-foreground">
+        暂无样本
+        <RowActions label="样本" index={-1} onInsert={() => insertSample(-1)} />
+      </div>}
       <label className={fieldLabel}>{rows.length ? '最后一次上报后继续等待（秒）' : '无上报时的等待时间（秒）'}
         <Input required type="number" min="0" step="0.001" value={timeline.wait} onChange={e => change({ ...timeline, wait: e.target.value })} />
       </label>

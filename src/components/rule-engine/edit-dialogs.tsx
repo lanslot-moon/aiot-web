@@ -1,3 +1,4 @@
+import type { UpstreamFields } from './upstream-fields';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Braces, List, Settings2 } from 'lucide-react';
@@ -10,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ScopePicker } from './scope-picker';
 import { ActionFields } from './action-fields';
 import { ExpressionFields } from './expression-fields';
+import { TransformFields } from './transform-fields';
 import { validateAction } from './action-config';
 import { ReadOnlyForm } from './form-mode';
 import type { Draft, JsonObject, NodeConfig } from '@/api/rule-engine/client';
@@ -18,7 +20,6 @@ import {
   Choice,
   FieldValue,
   DetectionBranch,
-  MappingFields,
   PredicateFields,
   TextField,
   TriggerFields,
@@ -216,13 +217,13 @@ function ConfigDialog({
 
 export function NodeDialog({
   projectId,
-  outputFields,
+  upstream,
   node,
   onSave,
   onClose,
 }: {
   projectId: string;
-  outputFields: string[];
+  upstream: UpstreamFields;
   node: FlowNode;
   onSave?: (name: string, config: NodeConfig) => void;
   onClose: () => void;
@@ -249,7 +250,7 @@ export function NodeDialog({
             (!Array.isArray(config.trigger.eventTypes) || !config.trigger.eventTypes.length)
           )
             throw new Error('请至少选择一个订阅事件。');
-          if (kind === 'ACTION') validateAction(config.action);
+          if (kind === 'ACTION') validateAction(config.action, upstream);
           if (kind === 'CONDITION' && isObject(config.condition) && config.condition.type === 'expression') {
             const { expression, bindings, missingFieldPolicy } = config.condition;
             if (typeof expression !== 'string' || !expression.trim() || expression.length > 4096)
@@ -356,14 +357,14 @@ export function NodeDialog({
           return (
             <>
               <div className="rule-node-field">{nameField}</div>
-              <MappingFields
+              <TransformFields
                 value={transform.mappings}
                 change={(mappings) => change({ ...config, transform: { ...transform, mappings } })}
               />
             </>
           );
         if (kind === 'ACTION' && isObject(action))
-          return <ActionFields outputFields={outputFields} projectId={projectId} action={action}
+          return <ActionFields upstream={upstream} projectId={projectId} action={action}
             nameField={nameField} change={(next) => change({ ...config, action: next })} />;
         return (
           <>

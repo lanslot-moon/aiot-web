@@ -1,9 +1,9 @@
-import { useContext, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { useContext } from 'react';
+import { RowActions } from './row-actions';
+import { useBindingRows } from './use-binding-rows';
 import type { JsonObject } from '@/api/rule-engine/client';
 import { GatewayDataTable } from '@/components/tables/data-table/DataTable';
 import { Choice as FieldSelect, Field, Help, Input } from '@/components/ota/shared';
-import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { ReadOnlyForm } from './form-mode';
 import { isObject } from './graph';
@@ -16,36 +16,20 @@ export function ExpressionFields({ condition, change }: {
   change: (next: JsonObject) => void;
 }) {
   const readOnly = useContext(ReadOnlyForm);
-  const [rows, setRows] = useState<Binding[]>(() =>
-    Object.entries(isObject(condition.bindings) ? condition.bindings : {}).map(([name, binding], id) => ({
+  const expression = String(condition.expression ?? '');
+  const isBlank = (row: Binding) => !row.name.trim() && !row.path.trim();
+  const { rows, addedId, errors, edit, actions } = useBindingRows<Binding>(
+    () => Object.entries(isObject(condition.bindings) ? condition.bindings : {}).map(([name, binding], id) => ({
       id, name,
       path: isObject(binding) ? String(binding.path ?? '') : '',
       required: isObject(binding) && binding.required === true,
     })),
-  );
-  const nextId = useRef(rows.length);
-  const [addedId, setAddedId] = useState<number>();
-  const expression = String(condition.expression ?? '');
-  const names = new Set<string>();
-  const errors = new Map<number, string>();
-  for (const row of rows) {
-    const name = row.name.trim();
-    if (!name) errors.set(row.id, '请填写变量名');
-    else if (names.has(name)) errors.set(row.id, '变量名重复');
-    names.add(name);
-  }
-
-  function edit(row: Binding, patch: Partial<Binding>) {
-    update(rows.map(item => item === row ? { ...row, ...patch } : item));
-  }
-
-  function update(next: Binding[]) {
-    setRows(next);
-    const bindings = Object.fromEntries(next.map(({ name, path, required }) => [
+    id => ({ id, name: '', path: '', required: true }),
+    isBlank, readOnly,
+    next => change({ ...condition, bindings: Object.fromEntries(next.map(({ name, path, required }) => [
       name.trim(), { path: path.trim(), required },
-    ]));
-    change({ ...condition, bindings });
-  }
+    ])) }),
+  );
 
   return (
     <>
@@ -76,16 +60,6 @@ export function ExpressionFields({ condition, change }: {
               </Help>
             )}
           </div>
-          {!readOnly && (
-            <Button type="button" variant="outline" size="sm" disabled={rows.length >= 64}
-              onClick={() => {
-                const id = nextId.current++;
-                setAddedId(id);
-                update([...rows, { id, name: '', path: '', required: true }]);
-              }}>
-              <Plus />添加变量
-            </Button>
-          )}
         </div>
         <div className="rule-bindings min-w-0 overflow-hidden rounded-lg border">
           <GatewayDataTable<Binding>
@@ -97,7 +71,7 @@ export function ExpressionFields({ condition, change }: {
               {
                 label: '变量名',
                 render: row => readOnly ? row.name : (
-                  <Input aria-label="变量名" required placeholder="temp" value={row.name} autoFocus={row.id === addedId}
+                  <Input aria-label="变量名" required={!isBlank(row)} placeholder="temp" value={row.name} autoFocus={row.id === addedId}
                     data-mapping-error={errors.get(row.id)}
                     ref={input => { input?.setCustomValidity(errors.get(row.id) ?? ''); }}
                     onChange={e => edit(row, { name: e.target.value })} />
@@ -106,7 +80,7 @@ export function ExpressionFields({ condition, change }: {
               {
                 label: '上报字段路径',
                 render: row => readOnly ? row.path : (
-                  <Input aria-label="上报字段路径" required placeholder="sensor.temperature"
+                  <Input aria-label="上报字段路径" required={!isBlank(row)} placeholder="sensor.temperature"
                     value={row.path} onChange={e => edit(row, { path: e.target.value })} />
                 ),
               },
@@ -121,11 +95,7 @@ export function ExpressionFields({ condition, change }: {
               ...readOnly ? [] : [{
                 label: '操作',
                 render: (row: Binding) => (
-                  <Button type="button" variant="ghost" size="icon" aria-label={'移除变量 ' + row.name.trim()}
-                    className="size-8! text-muted-foreground hover:text-destructive"
-                    onClick={() => update(rows.filter(item => item !== row))}>
-                    <Trash2 />
-                  </Button>
+                  <RowActions label="变量" {...actions(row)} atLimit={rows.length >= 64} />
                 ),
               }],
             ]}
