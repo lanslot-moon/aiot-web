@@ -1,6 +1,6 @@
 import { events } from './event-names';
-import { useContext, useState, type ReactNode } from 'react';
-import { Trash2 } from 'lucide-react';
+import { useContext, useRef, useState, type ReactNode } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import { Field, Input, Choice as ProjectSelect } from '@/components/ota/shared';
 import {
   Select,
@@ -392,32 +392,212 @@ function MappedField({ expression, outputs, change }: {
   </Field>;
 }
 
-export function CommandPreview({ action }: { action: JsonObject }) {
-  const targets = action.sourceProductId != null ? '本次上报设备' : Array.isArray(action.targets) ? action.targets.join('、') : '';
-  const entries = isObject(action.parameters) ? Object.entries(action.parameters) : [];
+function emptyText(): JsonObject {
+  return { type: 'constant', value: { type: 'text', value: '' } };
+}
+
+function MappingValue({
+  expr,
+  command,
+  outputFields,
+  change,
+  httpRow,
+}: {
+  expr: Json;
+  command: boolean;
+  outputFields: string[];
+  change: (next: Json) => void;
+  httpRow?: { blank: boolean };
+}) {
+  const blank = httpRow?.blank ?? false;
+  const constant =
+    isObject(expr) && expr.type === 'constant' && isObject(expr.value) ? expr.value : null;
   return (
-    <details className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
-      <summary className="cursor-pointer font-medium">指令预览</summary>
-      <div className="mt-2 grid gap-1 border-t pt-2">
-        <p className="wrap-anywhere">
-          向 {targets || '〔待填设备〕'} 调用 {String(action.identifier || '〔待填动作〕')}。
-        </p>
-        {entries.length === 0 && <p>这个调用没有输入参数。</p>}
-        {entries.map(([key, expr]) => {
-          let description = '按配置的表达式计算';
-          if (isObject(expr) && expr.type === 'field')
-            description =
-              (fieldSources[String(expr.source)] ?? String(expr.source)) + '中的 ' + expr.path;
-          if (isObject(expr) && expr.type === 'constant' && isObject(expr.value))
-            description = JSON.stringify(expr.value.value);
-          return (
-            <p key={key} className="wrap-anywhere">
-              <code>{key}</code> 取 {description}
-            </p>
-          );
-        })}
+    <>
+      {command && (
+        <Choice
+          label="取值来源"
+          value={
+            constant ? 'constant' : isObject(expr) && expr.type === 'field' ? expr.source : 'custom'
+          }
+          options={{
+            ...(!constant && !(isObject(expr) && expr.type === 'field')
+              ? { custom: '自定义表达式' }
+              : {}),
+            constant: '填写固定值',
+            ...fieldSources,
+          }}
+          change={(source) =>
+            change(source === 'constant' ? emptyText() : { type: 'field', source, path: '' })
+          }
+        />
+      )}
+      {command && isObject(expr) && expr.type === 'field' ? (
+        <MappedField
+          expression={expr}
+          outputs={outputFields}
+          change={(path) => change({ ...expr, path })}
+        />
+      ) : constant &&
+        isObject(expr) &&
+        (constant.type === 'text' ||
+          constant.type === 'number' ||
+          (command && constant.type === 'boolean')) ? (
+        <>
+          <Choice
+            label="值类型"
+            value={constant.type}
+            options={
+              command
+                ? { text: '文本', number: '数值', boolean: '布尔值' }
+                : { text: '文本', number: '数值' }
+            }
+            change={(type) =>
+              change({
+                ...expr,
+                value: { type, value: type === 'number' ? (httpRow ? null : 0) : type === 'boolean' ? false : '' },
+              })
+            }
+          />
+          {constant.type === 'boolean' ? (
+            <Choice
+              label="发送的值"
+              value={String(constant.value)}
+              options={{ true: '真', false: '假' }}
+              change={(v) => change({ ...expr, value: { ...constant, value: v === 'true' } })}
+            />
+          ) : (
+            <TextField
+              label={command ? '发送的值' : '写入值'}
+              required={!blank}
+              placeholder={blank ? '值' : undefined}
+              value={constant.value}
+              numeric={constant.type === 'number'}
+              change={(v) => change({ ...expr, value: { ...constant, value: v } })}
+            />
+          )}
+        </>
+      ) : (
+        <span className="text-sm">请切换到 JSON 查看完整表达式。</span>
+      )}
+    </>
+  );
+}
+
+type HttpRow = { id: number; name: string; expr: Json };
+
+function isBlankRow({ name, expr }: HttpRow) {
+  return (
+    !name.trim() &&
+    isObject(expr) &&
+    expr.type === 'constant' &&
+    isObject(expr.value) &&
+    (expr.value.value === '' || expr.value.value == null)
+  );
+}
+
+export function HttpMappingFields({
+  value,
+  change,
+  parameterLabel,
+  outputFields,
+  headers,
+}: EditorProps & {
+  parameterLabel: string;
+  outputFields: string[];
+  headers: boolean;
+}) {
+  // Keep row identity independent of the editable name, including incomplete and duplicate keys.
+  const [rows, setRows] = useState<HttpRow[]>(() => {
+    const entries = Object.entries(value).map(([name, expr], id) => ({ id, name, expr }));
+    return entries.length ? entries : [{ id: 0, name: '', expr: emptyText() }];
+  });
+  const label = parameterLabel + '名';
+  const normalize = (name: string) => (headers ? name.trim().toLowerCase() : name.trim());
+  const names = new Set<string>();
+
+  const nextId = useRef(rows.length);
+  const [insertedId, setInsertedId] = useState<number>();
+
+  function insert(index: number) {
+    const id = nextId.current++;
+    const next = [...rows];
+    next.splice(index + 1, 0, { id, name: '', expr: emptyText() });
+    setInsertedId(id);
+    setRows(next);
+  }
+
+  function update(row: HttpRow, patch?: Partial<Pick<HttpRow, 'name' | 'expr'>>) {
+    const next = patch
+      ? rows.map((item) => (item === row ? { ...row, ...patch } : item))
+      : rows.filter((item) => item !== row);
+    if (!next.length) next.push({ id: nextId.current++, name: '', expr: emptyText() });
+    setRows(next);
+    change(
+      Object.fromEntries(
+        next.filter((item) => item.name.trim()).map((item) => [item.name.trim(), item.expr]),
+      ),
+    );
+  }
+
+  return (
+    <div className="rule-http-params min-w-0 overflow-clip rounded-lg border">
+      <div className="rule-http-head sticky top-0 z-10 bg-muted text-xs font-medium text-muted-foreground" aria-hidden="true">
+        <span>{label}</span><span>取值来源</span><span>值类型</span><span>值 / 来源字段</span>
+        <span className="text-center">操作</span>
       </div>
-    </details>
+      {rows.map((row, index) => {
+        const blank = isBlankRow(row);
+        const name = normalize(row.name);
+        const error = blank ? '' : !name ? '请填写' + label : names.has(name) ? label + '重复' : '';
+        if (name) names.add(name);
+        return (
+          <fieldset key={row.id} aria-label={parameterLabel + ' ' + (index + 1)}
+            className="group flex min-w-0 items-start border-t focus-within:bg-muted/30 hover:bg-muted/30">
+            <div className="rule-http-cells min-w-0 flex-1">
+              <Field title={label} required={!blank}>
+                <Input
+                  aria-label={label}
+                  autoFocus={row.id === insertedId}
+                  placeholder={label}
+                  value={row.name}
+                  required={!blank}
+                  ref={(input) => {
+                    input?.setCustomValidity(error);
+                  }}
+                  data-mapping-error={error || undefined}
+                  aria-invalid={!!error}
+                  onChange={(e) => update(row, { name: e.target.value })}
+                />
+              </Field>
+              <MappingValue
+                command
+                httpRow={{ blank }}
+                expr={row.expr}
+                outputFields={outputFields}
+                change={(expr) => update(row, { expr })}
+              />
+            </div>
+            <div className="rule-http-actions flex w-16 shrink-0 py-1">
+              <Button type="button" size="icon" variant="ghost" title="插入一行"
+                aria-label={'在' + parameterLabel + '第' + (index + 1) + '行后插入一行'}
+                className="size-8! text-muted-foreground hover:text-primary"
+                onClick={() => insert(index)}>
+                <Plus />
+              </Button>
+              {(rows.length > 1 || !blank) && (
+                <Button type="button" size="icon" variant="ghost" title="删除此行"
+                  aria-label={'移除' + parameterLabel + ' ' + row.name}
+                  className="size-8! text-muted-foreground hover:text-destructive"
+                  onClick={() => update(row)}>
+                  <Trash2 />
+                </Button>
+              )}
+            </div>
+          </fieldset>
+        );
+      })}
+    </div>
   );
 }
 
@@ -425,15 +605,14 @@ export function MappingFields({
   value,
   change,
   command = false,
+  parameterLabel = '输入参数',
   outputFields = [],
-}: EditorProps & { command?: boolean; outputFields?: string[] }) {
+}: EditorProps & { command?: boolean; parameterLabel?: string; outputFields?: string[] }) {
   const readOnly = useContext(ReadOnlyForm);
-  const nameLabel = command ? '输入参数名' : '字段名称';
+  const nameLabel = command ? parameterLabel + '名' : '字段名称';
   return (
     <div className="grid gap-3">
       {Object.entries(value).map(([key, expr]) => {
-        const constant =
-          isObject(expr) && expr.type === 'constant' && isObject(expr.value) ? expr.value : null;
         return (
           <fieldset key={key} className="flex min-w-0 items-end gap-3 border-b pb-3">
             <div className="rule-field-row min-w-0 flex-1">
@@ -467,71 +646,8 @@ export function MappingFields({
                   />
                 </Field>
               )}
-              {command && (
-                <Choice
-                  label="取值来源"
-                  value={
-                    constant
-                      ? 'constant'
-                      : isObject(expr) && expr.type === 'field'
-                        ? expr.source
-                        : 'custom'
-                  }
-                  options={{
-                    ...(!constant && !(isObject(expr) && expr.type === 'field')
-                      ? { custom: '自定义表达式' }
-                      : {}),
-                    constant: '填写固定值',
-                    ...fieldSources,
-                  }}
-                  change={(source) =>
-                    change({
-                      ...value,
-                      [key]:
-                        source === 'constant'
-                          ? { type: 'constant', value: { type: 'text', value: '' } }
-                          : {
-                              type: 'field',
-                              source,
-                              path: '',
-                            },
-                    })
-                  }
-                />
-              )}
-              {command && isObject(expr) && expr.type === 'field' ? (
-                <MappedField expression={expr} outputs={outputFields}
-                  change={(path) => change({ ...value, [key]: { ...expr, path } })} />
-              ) : constant &&
-                isObject(expr) &&
-                (constant.type === 'text' || constant.type === 'number' || (command && constant.type === 'boolean')) ? (
-                <>
-                  <Choice
-                    label="值类型"
-                    value={constant.type}
-                    options={command ? { text: '文本', number: '数值', boolean: '布尔值' } : { text: '文本', number: '数值' }}
-                    change={(type) =>
-                      change({
-                        ...value,
-                        [key]: { ...expr, value: { type, value: type === 'number' ? 0 : type === 'boolean' ? false : '' } },
-                      })
-                    }
-                  />
-                  {constant.type === 'boolean' ?
-                    <Choice label="发送的值" value={String(constant.value)} options={{ true: '真', false: '假' }}
-                      change={v => change({ ...value, [key]: { ...expr, value: { ...constant, value: v === 'true' } } })} /> :
-                    <TextField
-                    label={command ? '发送的值' : '写入值'}
-                    value={constant.value}
-                    numeric={constant.type === 'number'}
-                    change={(v) =>
-                      change({ ...value, [key]: { ...expr, value: { ...constant, value: v } } })
-                    }
-                  />}
-                </>
-              ) : (
-                <span className="text-sm">请切换到 JSON 查看完整表达式。</span>
-              )}
+              <MappingValue expr={expr} command={command} outputFields={outputFields}
+                change={(next) => change({ ...value, [key]: next })} />
             </div>
             {!readOnly && (
               <Button
@@ -552,7 +668,7 @@ export function MappingFields({
         );
       })}
       {readOnly && !Object.keys(value).length && (
-        <p className="text-sm text-muted-foreground">{command ? '无输入参数' : '无输出字段'}</p>
+        <p className="text-sm text-muted-foreground">{command ? '无' + parameterLabel : '无输出字段'}</p>
       )}
       {!readOnly && (
         <Button
@@ -569,7 +685,7 @@ export function MappingFields({
             });
           }}
         >
-          {command ? '添加输入参数' : '添加字段'}
+          {command ? '添加' + parameterLabel : '添加字段'}
         </Button>
       )}
     </div>

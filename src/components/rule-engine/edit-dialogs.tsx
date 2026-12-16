@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ScopePicker } from './scope-picker';
 import { ActionFields } from './action-fields';
+import { ExpressionFields } from './expression-fields';
 import { validateAction } from './action-config';
 import { ReadOnlyForm } from './form-mode';
 import type { Draft, JsonObject, NodeConfig } from '@/api/rule-engine/client';
@@ -47,6 +48,7 @@ function ConfigDialog({
   onClose: () => void;
 }) {
   const formId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
   const kind = node && editorKind(node.data.config);
   const Icon = kind ? nodeIcons[kind] : Settings2;
   function checkNodeType(config: JsonObject) {
@@ -67,8 +69,14 @@ function ConfigDialog({
   function switchMode(mode: unknown) {
     if (mode === (source === null ? 'form' : 'json')) return;
     try {
-      if (source === null) setSource(JSON.stringify(config, null, 2));
-      else {
+      if (source === null) {
+        const invalid = formRef.current?.querySelector<HTMLInputElement>('[data-mapping-error]');
+        if (invalid) {
+          invalid.reportValidity();
+          return;
+        }
+        setSource(JSON.stringify(config, null, 2));
+      } else {
         const parsed = parseObject(source);
         checkNodeType(parsed);
         setConfig(parsed);
@@ -123,6 +131,7 @@ function ConfigDialog({
           </div>
         </header>
         <form
+          ref={formRef}
           id={formId}
           className="rule-config-form"
           onSubmit={(e) => {
@@ -222,6 +231,8 @@ export function NodeDialog({
   const kind = node.data.config.kind;
   const label = kinds[editorKind(node.data.config)];
   const triggerDrafts = useRef(new Map<string, JsonObject>());
+  const conditionDrafts = useRef(new Map<string, JsonObject>());
+  const expressionEditor = useRef<HTMLDivElement>(null);
   return (
     <ConfigDialog
       title={onSave ? '编辑' + label : label + '详情'}
@@ -239,6 +250,20 @@ export function NodeDialog({
           )
             throw new Error('请至少选择一个订阅事件。');
           if (kind === 'ACTION') validateAction(config.action);
+          if (kind === 'CONDITION' && isObject(config.condition) && config.condition.type === 'expression') {
+            const { expression, bindings, missingFieldPolicy } = config.condition;
+            if (typeof expression !== 'string' || !expression.trim() || expression.length > 4096)
+              throw new Error('请填写不超过 4096 个字符的 QLExpress 条件表达式。');
+            if (missingFieldPolicy !== 'SKIP' && missingFieldPolicy !== 'ERROR')
+              throw new Error('请选择必填字段缺失时的处理方式。');
+            if (!isObject(bindings) || Object.keys(bindings).length > 64)
+              throw new Error('bindings 必须是对象，最多可绑定 64 个变量。');
+            for (const [key, binding] of Object.entries(bindings)) {
+              if (!key.trim() || !isObject(binding) || typeof binding.path !== 'string' ||
+                  !binding.path.trim() || typeof binding.required !== 'boolean')
+                throw new Error('请检查变量名、上报字段路径及必填设置。');
+            }
+          }
           if (
             isObject(config.transform) &&
             config.transform.type === 'mapping' &&
@@ -276,17 +301,30 @@ export function NodeDialog({
                   label="判断模式"
                   value={condition.type}
                   options={{
-                    ...(!['predicate', 'detection'].includes(String(condition.type))
+                    ...(!['predicate', 'expression', 'detection'].includes(String(condition.type))
                       ? { [String(condition.type)]: '自定义条件' }
                       : {}),
                     predicate: '字段比较',
+                    expression: 'QLExpress 表达式',
                     detection: '持续异常与恢复',
                   }}
-                  change={(type) =>
-                    change(
-                      type === 'predicate' ? newConfig('CONDITION', node.id) : durationConfig(),
-                    )
-                  }
+                  change={(type) => {
+                    const invalid = expressionEditor.current?.querySelector<HTMLInputElement>('[data-mapping-error]');
+                    if (invalid) {
+                      invalid.reportValidity();
+                      return;
+                    }
+                    conditionDrafts.current.set(String(condition.type), config);
+                    const draft = conditionDrafts.current.get(type);
+                    if (draft) return change(draft);
+                    if (type === 'expression') {
+                      change({ kind, condition: {
+                        type, expression: '', bindings: {}, missingFieldPolicy: 'SKIP',
+                      } });
+                    } else {
+                      change(type === 'predicate' ? newConfig('CONDITION', node.id) : durationConfig());
+                    }
+                  }}
                 />
               </div>
               {condition.type === 'predicate' ? (
@@ -294,6 +332,10 @@ export function NodeDialog({
                   value={condition}
                   change={(condition) => change({ ...config, condition })}
                 />
+              ) : condition.type === 'expression' ? (
+                <div ref={expressionEditor} className="grid min-w-0 gap-4">
+                  <ExpressionFields condition={condition} change={next => change({ ...config, condition: next })} />
+                </div>
               ) : condition.type === 'detection' ? (
                 <div className="grid gap-2">
                   {(['assertion', 'recovery'] as const).map((branch) => (

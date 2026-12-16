@@ -24,6 +24,8 @@ const branchColors: Record<string, string> = {
   RESOLVE: 'text-teal-700 dark:text-teal-300',
 };
 
+const recordColumns = 'grid grid-cols-[7rem_minmax(9rem,1fr)_minmax(12rem,1.25fr)_4rem_1rem] items-center gap-2 px-3';
+
 function RecordedVersion({ row, version }: { row: Execution; version?: Version }) {
   const renderNodeDetails = (node: RuleNode) => <ExecutionNodeDetails row={row} node={node} />;
   return (
@@ -70,19 +72,51 @@ function HistoricalDiagram({ projectId, ruleId, cursor, row }: {
   return <RecordedVersion row={row} />;
 }
 
+type HistoryProps = { projectId: string; ruleId: string; versions?: Page<Version> };
+
+export function ExecutionDetails({ row, projectId, ruleId, versions }: HistoryProps & { row: Execution }) {
+  const version = versions?.items.find(item => item.versionId === row.versionId);
+  return <div className="space-y-3">
+      {version || (versions && !versions.nextCursor) ? <RecordedVersion version={version} row={row} />
+        : <HistoricalDiagram projectId={projectId} ruleId={ruleId} cursor={versions?.nextCursor} row={row} />}
+    <details className="group/ids border-t border-border/65 pt-2">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <Fingerprint aria-hidden className="size-3.5" />执行与版本 ID
+        <ChevronDown aria-hidden className="size-3 transition-transform group-open/ids:rotate-180" />
+      </summary>
+      <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-md bg-muted/45 px-2.5 py-2">
+      <dt className="text-muted-foreground">执行 ID</dt>
+      <dd className="flex items-center gap-1"><code className="break-all text-xs">{row.executionId}</code><CopyIdButton value={row.executionId} label="执行 ID" /></dd>
+      <dt className="text-muted-foreground">版本 ID</dt>
+      <dd className="flex items-center gap-1"><code className="break-all text-xs">{row.versionId}</code><CopyIdButton value={row.versionId} label="版本 ID" /></dd>
+      </dl>
+    </details>
+  </div>;
+}
+
+export function OutcomeBadge({ row }: { row: Execution }) {
+  const { condition } = row.decision;
+  const outcome = outcomes[condition.type];
+  return (
+    <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', outcome?.color ?? 'bg-muted text-muted-foreground')}>
+      {outcome?.label ?? condition.type}
+    </span>
+  );
+}
+
 export function ExecutionHistoryList({ rows, versions, projectId, ruleId }: {
   rows: Execution[]; versions?: Page<Version>; projectId: string; ruleId: string;
 }) {
   const [expanded, setExpanded] = useState<string>();
   const snapshots = new Map(versions?.items.map(version => [version.versionId, version]));
   return (
-    <ol aria-label="运行记录" className="@container divide-y overflow-hidden rounded-lg border text-sm">
+    <div className="@container overflow-x-auto rounded-lg border">
+    <ol aria-label="运行记录" className="min-w-[37rem] divide-y text-sm">
       {rows.map((row, index) => {
         const [day, time] = formatDateTime(row.occurredAt).split(' ');
         const newDay = !index || day !== formatDateTime(rows[index - 1].occurredAt).split(' ')[0];
         const version = snapshots.get(row.versionId);
-        const { path, condition } = row.decision;
-        const outcome = outcomes[condition.type];
+        const { path } = row.decision;
         const last = path[path.length - 1];
         const endpoint = last ? version?.definition.nodes.find(node => node.nodeId === last.nodeId)?.name ?? last.nodeId : '未经过节点';
         const isOpen = expanded === row.executionId;
@@ -90,39 +124,31 @@ export function ExecutionHistoryList({ rows, versions, projectId, ruleId }: {
         return (
           <li key={row.executionId}>
             {newDay && (
-              <div className="flex items-center gap-2 border-b bg-muted/45 px-3 py-1.5 font-medium tabular-nums text-muted-foreground">
-                <CalendarDays aria-hidden className="size-3.5" />{day}
+              <div className={cn(recordColumns, 'border-b bg-muted/45 py-1.5 text-xs font-medium text-muted-foreground')}>
+                <span className="flex items-center gap-1.5 tabular-nums"><CalendarDays aria-hidden className="size-3.5" />{day}</span>
+                <span>最后节点</span><span>设备 ID</span><span>条件结果</span>
               </div>
             )}
               <button type="button" aria-expanded={isOpen} onClick={() => setExpanded(isOpen ? undefined : row.executionId)}
-                className="group/run flex min-h-12 w-full cursor-pointer items-center gap-2 px-3 py-2 text-left transition-colors aria-expanded:bg-muted/45 hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @md:gap-3">
+                className={cn(recordColumns, 'group/run min-h-10 w-full cursor-pointer py-2 text-left transition-colors aria-expanded:bg-muted/45 hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring')}>
                 <span className="shrink-0 font-medium tabular-nums">{time ?? '—'}</span>
-                {transition && <span className={cn('shrink-0 border-l pl-2 text-xs font-medium @md:pl-3', branchColors[transition])}>{portLabels[transition]}</span>}
-                <span title={endpoint} className="min-w-0 flex-1 truncate text-muted-foreground">{endpoint}</span>
-                <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', outcome?.color ?? 'bg-muted text-muted-foreground')}>
-                  {outcome?.label ?? condition.type}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {transition && <span className={cn('shrink-0 text-xs font-medium', branchColors[transition])}>{portLabels[transition]}</span>}
+                  <span title={endpoint} className="truncate">{endpoint}</span>
                 </span>
+                <span title={row.scopeKey} className="truncate text-xs text-muted-foreground">
+                    {row.scopeKey === 'rule' ? '规则级' : row.scopeKey}
+                </span>
+                <span className="justify-self-start whitespace-nowrap"><OutcomeBadge row={row} /></span>
                 <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded/run:rotate-180" />
               </button>
-              {isOpen && <div className="space-y-2.5 px-3 py-3 @md:px-5">
-                  {version || (versions && !versions.nextCursor) ? <RecordedVersion version={version} row={row} />
-                    : <HistoricalDiagram projectId={projectId} ruleId={ruleId} cursor={versions?.nextCursor} row={row} />}
-                <details className="group/ids border-t border-border/65 pt-2">
-                  <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                    <Fingerprint aria-hidden className="size-3.5" />执行与版本 ID
-                    <ChevronDown aria-hidden className="size-3 transition-transform group-open/ids:rotate-180" />
-                  </summary>
-                  <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-md bg-muted/45 px-2.5 py-2">
-                  <dt className="text-muted-foreground">执行 ID</dt>
-                  <dd className="flex items-center gap-1"><code className="break-all text-xs">{row.executionId}</code><CopyIdButton value={row.executionId} label="执行 ID" /></dd>
-                  <dt className="text-muted-foreground">版本 ID</dt>
-                  <dd className="flex items-center gap-1"><code className="break-all text-xs">{row.versionId}</code><CopyIdButton value={row.versionId} label="版本 ID" /></dd>
-                  </dl>
-                </details>
+              {isOpen && <div className="sticky left-0 w-[100cqw] space-y-2.5 px-3 py-3 @md:px-5">
+                <ExecutionDetails row={row} projectId={projectId} ruleId={ruleId} versions={versions} />
               </div>}
           </li>
         );
       })}
     </ol>
+    </div>
   );
 }

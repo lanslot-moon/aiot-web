@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import useSWR, { SWRConfig } from 'swr';
-import { Plus, Thermometer } from 'lucide-react';
+import { History, Plus, Thermometer } from 'lucide-react';
 import { ProjectWorkspaceShell } from '@/components/open-platform/project-workspace-shell';
 import { BreadcrumbTrail } from '@/layouts/full/shared/breadcrumb/BreadcrumbComp';
 import { useIam } from '@/context/iam-context/identity';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { RuleEditor } from '@/components/rule-engine/rule-editor';
+import { ExecutionHistoryDialog } from '@/components/rule-engine/execution-history';
+import { RuleEditor, RuleViewer } from '@/components/rule-engine/rule-editor';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -31,7 +32,8 @@ const lifecycleOptions = [
 const pageSizes = [10, 30, 50].map((size) => ({ value: String(size), label: size + ' 条 / 页' }));
 
 function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }) {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const historyRuleId = !ruleId ? params.get('history') : null;
   const [query, setQuery] = useState({ keyword: '', status: '' });
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [history, setHistory] = useState<string[]>(['']);
@@ -39,6 +41,7 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
   const cursor = history[history.length - 1];
   const isNew = ruleId === 'new';
   const base = '/projects/' + encodeURIComponent(projectId) + '/rule-chains';
+  const viewPath = (id: string) => base + '/' + encodeURIComponent(id) + '?mode=view';
   const listPath = pagePath('rules', cursor, {
     pageSize,
     ...(query.keyword && { keyword: query.keyword }),
@@ -47,9 +50,17 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
   const list = useSWR(!ruleId ? [projectId, listPath] : null, () =>
     ruleRequest<Page<Rule>>(projectId, listPath),
   );
+  const selectedRule = list.data?.items.find(row => row.ruleId === historyRuleId);
+  const detailId = ruleId ?? (selectedRule ? null : historyRuleId);
+  function selectHistory(id: string | null) {
+    const next = new URLSearchParams(params);
+    if (id) next.set('history', id);
+    else next.delete('history');
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
   const detail = useSWR(
-    ruleId && !isNew ? [projectId, 'rule', ruleId] : null,
-    () => ruleRequest<Rule>(projectId, 'rules/' + encodeURIComponent(ruleId!)),
+    detailId && !isNew ? [projectId, 'rule', detailId] : null,
+    () => ruleRequest<Rule>(projectId, 'rules/' + encodeURIComponent(detailId!)),
     { revalidateOnFocus: false },
   );
   if (isNew)
@@ -64,6 +75,8 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
           </Button>
         </p>
       );
+    if (detail.data && params.get('mode') === 'view')
+      return <RuleViewer projectId={projectId} rule={detail.data} />;
     return detail.data ? (
       <RuleEditor projectId={projectId} initial={detail.data} existing={detail.data} />
     ) : (
@@ -93,6 +106,7 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
           <Input
             type="search"
             name="keyword"
+            defaultValue={query.keyword}
             maxLength={128}
             aria-label="规则关键字"
             placeholder="搜索名称、描述或规则 ID"
@@ -154,7 +168,7 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
                 render: (row) => (
                   <Link
                     className="font-medium underline-offset-4 hover:underline"
-                    to={base + '/' + encodeURIComponent(row.ruleId)}
+                    to={viewPath(row.ruleId)}
                   >
                     {row.name}
                   </Link>
@@ -203,15 +217,30 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
               {
                 label: '操作',
                 render: (row) => (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    nativeButton={false}
-                    aria-label={`编辑规则：${row.name}`}
-                    render={<Link to={base + '/' + encodeURIComponent(row.ruleId)} />}
-                  >
-                    编辑
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      aria-label={`查看规则：${row.name}`}
+                      render={<Link to={viewPath(row.ruleId)} />}
+                    >
+                      查看
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      aria-label={`编辑规则：${row.name}`}
+                      render={<Link to={base + '/' + encodeURIComponent(row.ruleId)} />}
+                    >
+                      编辑
+                    </Button>
+                    <Button size="sm" variant="outline" id={'history-' + row.ruleId} aria-haspopup="dialog"
+                      aria-label={`查看「${row.name}」的运行记录`} onClick={() => selectHistory(row.ruleId)}>
+                      <History />运行记录
+                    </Button>
+                  </div>
                 ),
               },
             ]}
@@ -273,6 +302,9 @@ function Workspace({ projectId, ruleId }: { projectId: string; ruleId?: string }
           下一页
         </Button>
       </nav>
+      {historyRuleId && <ExecutionHistoryDialog key={historyRuleId} projectId={projectId} ruleId={historyRuleId}
+        name={selectedRule?.name ?? detail.data?.name ?? historyRuleId} onClose={() => selectHistory(null)}
+        finalFocus={() => document.getElementById('history-' + historyRuleId)} />}
     </section>
   );
 }

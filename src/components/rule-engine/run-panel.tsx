@@ -1,30 +1,28 @@
 import { useState } from 'react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
-import { CalendarDays, Check, ChevronRight, Ellipsis, FlaskConical, History, List, Search, Settings2, Trash2, Zap } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, Ellipsis, FlaskConical, History, List, Settings2, Trash2, Zap } from 'lucide-react';
 import useSWR, { type SWRResponse } from 'swr';
 import { Button } from '@/components/ui/button';
 import { GatewayDataTable } from '@/components/tables/data-table/DataTable';
 import { RuleStatus } from './rule-status';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { VersionCanvas } from './flow-canvas';
 import { initialSample } from './simulation-sample';
 import { SimulationForm } from './simulation-form';
 import { PublishDraftDialog } from './publish-draft-dialog';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { formatDateTime } from '@/lib/date-time';
 import {
   pagePath,
   ruleRequest,
   type Decision,
-  type Execution,
   type Page,
   type Rule,
   type SimulationStep,
   type Version,
 } from '@/api/rule-engine/client';
-import { ExecutionHistoryList } from './execution-history-list';
+import { ExecutionHistoryDialog } from './execution-history';
 
 
 const panelActions = [
@@ -70,9 +68,6 @@ export function RunPanel({
   const [issues, setIssues] = useState<Issue[]>();
   const [sample, setSample] = useState(() => initialSample(rule));
   const [steps, setSteps] = useState<SimulationStep[]>();
-  const [device, setDevice] = useState('');
-  const [deviceFilter, setDeviceFilter] = useState('');
-  const [cursor, setCursor] = useState('');
   const [preview, setPreview] = useState<Version>();
   const [versionCursor, setVersionCursor] = useState('');
   const [busy, setBusy] = useState(false);
@@ -103,13 +98,6 @@ export function RunPanel({
     if (key === 'versions') setVersionCursor('');
     setTab(key);
   }
-  const historyPath = pagePath('executions', cursor, {
-    ruleId: rule.ruleId,
-    ...(deviceFilter ? { deviceId: deviceFilter } : {}),
-  });
-  const history = useSWR(tab === 'history' ? [projectId, historyPath] : null, () =>
-    ruleRequest<Page<Execution>>(projectId, historyPath),
-  );
   async function run(task: () => Promise<void>) {
     setBusy(true);
     setIssues(undefined);
@@ -304,41 +292,6 @@ export function RunPanel({
           />
         </div>
       )}
-      {tab === 'history' && (
-        <div className="space-y-3 text-sm">
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const nextFilter = device.trim();
-              if (nextFilter === deviceFilter && !cursor) {
-                void history.mutate();
-              } else {
-                setDeviceFilter(nextFilter);
-                setCursor('');
-              }
-            }}
-          >
-            <InputGroup className="h-9! flex-1 rounded-lg!">
-              <InputGroupAddon><Search aria-hidden className="size-4" /></InputGroupAddon>
-              <InputGroupInput aria-label="设备编号" placeholder="按设备编号筛选"
-                value={device} onChange={(e) => setDevice(e.target.value)} />
-            </InputGroup>
-            <Button type="submit" variant="outline" className="shrink-0">查询记录</Button>
-          </form>
-          {history.isLoading && <p role="status" className="py-6 text-center text-muted-foreground">正在加载运行记录…</p>}
-          {history.error && <p role="alert" className="text-destructive">{history.error.message}</p>}
-          {history.data?.items.length === 0 && (
-            <p role="status" className="rounded-lg border border-dashed py-8 text-center text-muted-foreground">
-              {deviceFilter ? '未找到这台设备的运行记录' : '暂无运行记录'}
-            </p>
-          )}
-          {!!history.data?.items.length && (
-            <ExecutionHistoryList rows={history.data.items} versions={firstPage.data} projectId={projectId} ruleId={rule.ruleId} />
-          )}
-          <Pager cursor={cursor} next={history.data?.nextCursor} onChange={setCursor} />
-        </div>
-      )}
     </>
   );
   return (
@@ -364,7 +317,7 @@ export function RunPanel({
         <History />版本管理
       </Button>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="更多操作" title="更多操作" disabled={busy || saving} />}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" id={'rule-more-' + rule.ruleId} aria-label="更多操作" title="更多操作" disabled={busy || saving} />}>
           <Ellipsis />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -400,11 +353,12 @@ export function RunPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <Sheet open={tab !== null} onOpenChange={open => { if (!open) setTab(null); }}>
+      {tab === 'history' && <ExecutionHistoryDialog projectId={projectId} ruleId={rule.ruleId} name={rule.name}
+        onClose={() => setTab(null)} finalFocus={() => document.getElementById('rule-more-' + rule.ruleId)} />}
+      <Sheet open={tab === 'simulate' || tab === 'versions'} onOpenChange={open => { if (!open) setTab(null); }}>
           <SheetContent style={{ width: tab === 'versions' && preview ? 'min(100%, 70rem)' : 'min(100%, 44rem)', maxWidth: '100%' }} className="gap-0">
             <SheetHeader className="border-b pr-12">
-              <SheetTitle>{tab === 'history' ? '运行记录' : panelActions.find(([key]) => key === tab)?.[1]}</SheetTitle>
-              {tab === 'history' && <SheetDescription>{rule.name}</SheetDescription>}
+              <SheetTitle>{panelActions.find(([key]) => key === tab)?.[1]}</SheetTitle>
             </SheetHeader>
             <div className="min-h-0 overflow-y-auto p-4">
               {content}

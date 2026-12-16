@@ -43,6 +43,14 @@
   isolation: isolate;
 }
 
+.cn-dialog-content.rule-history-dialog[data-slot='dialog-content'] {
+  width: calc(100% - 1.5rem);
+  max-width: 48rem;
+  max-height: 88dvh;
+  padding: 0;
+  gap: 0;
+}
+
 .cn-dialog-content.rule-execution-dialog[data-slot='dialog-content'] {
   width: calc(100vw - 1.5rem);
   max-width: none;
@@ -338,7 +346,18 @@
 .rule-condition-name {
   grid-column: span 2;
 }
+@media (max-width: 706px) {
+  .rule-dialog-body:has(.rule-bindings) .rule-condition-row {
+    grid-template-columns: minmax(0, 1fr) 9rem;
+  }
+  .rule-dialog-body:has(.rule-bindings) .rule-condition-name {
+    grid-column: auto;
+  }
+}
 @media (min-width: 640px) {
+  .rule-dialog[data-kind='HTTP'] .rule-node-field {
+    width: min(100%, calc(2 * var(--rule-field-width)));
+  }
   .rule-dialog[data-kind='ACTION'][data-mode='edit'] .rule-node-field,
   .rule-dialog[data-kind='TRANSFORM'] .rule-node-field {
     width: min(100%, calc(2 * var(--rule-field-width) + var(--rule-field-column-gap)));
@@ -487,4 +506,152 @@
 .rule-editor-actions button:enabled:not([data-disabled]):active {
   translate: 0 1px;
   background-color: color-mix(in oklch, var(--primary) 85%, var(--background));
+}
+
+.rule-action-tabs[role='tablist'] {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0 clamp(.875rem, 3vw, 1.5rem);
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+}
+.rule-action-tabs [role='tab'] {
+  flex: none;
+  height: 2.5rem;
+  gap: .25rem;
+  padding: 0 .125rem;
+  border: 0;
+  border-radius: 0;
+  color: var(--muted-foreground);
+  font-size: .875rem;
+  font-weight: 500;
+  background: transparent;
+  box-shadow: none;
+}
+.rule-action-tabs [role='tab']:is(:hover, [aria-selected='true']) {
+  color: var(--foreground);
+}
+.rule-action-tabs [role='tab']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: #ff6c37;
+  opacity: 0;
+}
+.rule-action-tabs [role='tab'][aria-selected='true']::after {
+  opacity: 1;
+}
+.rule-action-tabs [role='tab'].rule-action-timing {
+  margin-inline-start: auto;
+  gap: .375rem;
+  font-size: .75rem;
+  font-weight: 400;
+}
+.rule-action-tabs .rule-action-timing svg {
+  width: .875rem;
+  height: .875rem;
+}
+@media (max-width: 479px) {
+  .rule-action-tabs .rule-action-timing span {
+    display: none;
+  }
+  .rule-action-tabs [role='tab'].rule-action-timing {
+    width: 2rem;
+  }
+}
+.rule-bindings [data-slot='table-container'] {
+  max-height: min(36dvh, 18rem);
+  overflow: auto;
+  scroll-padding-top: 2.25rem;
+}
+.rule-bindings table {
+  table-layout: fixed;
+  min-width: 27rem;
+}
+.rule-bindings thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--muted);
+}
+.rule-bindings th {
+  height: 2.25rem;
+  font-size: .75rem;
+  color: var(--muted-foreground);
+}
+.rule-bindings th:first-child { width: 30%; }
+.rule-bindings th:nth-child(3) { width: 6rem; }
+.rule-bindings th:nth-child(4) { width: 3rem; }
+.rule-bindings td:not(:last-child) { border-right: 1px solid var(--border); }
+.rule-bindings td:has(input, button) { padding: 0 !important; }
+.rule-bindings td:nth-child(4) { text-align: center; }
+.rule-bindings td:not(:has(input, button)) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rule-http-params {
+  container-type: inline-size;
+  --http-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .68fr) minmax(0, 1.25fr);
+}
+.rule-http-head, .rule-http-cells {
+  display: grid;
+  grid-template-columns: var(--http-columns);
+}
+.rule-http-head {
+  grid-template-columns: var(--http-columns) 4rem;
+}
+.rule-http-head > span {
+  padding: .5rem .625rem;
+}
+.rule-http-cells > :nth-child(3):last-child {
+  grid-column: span 2;
+}
+.rule-http-cells > div {
+  border-right: 1px solid var(--border);
+}
+.rule-http-cells > div > :first-child {
+  display: none;
+}
+:is(.rule-bindings, .rule-http-cells) :is(input, [role='combobox']) {
+  height: 2.5rem !important;
+  border-radius: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+:is(.rule-bindings, .rule-http-cells) :is(input, [role='combobox']):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.rule-http-cells [aria-invalid='true'] {
+  border-color: var(--destructive);
+}
+@media (hover: hover) and (pointer: fine) {
+  .rule-http-params fieldset:not(:hover):not(:focus-within) .rule-http-actions button + button {
+    opacity: 0;
+  }
+}
+@container (width < 36rem) {
+  .rule-http-head {
+    display: none;
+  }
+  .rule-http-params fieldset:first-of-type {
+    border-top: 0;
+  }
+  .rule-http-cells {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rule-http-cells > div > :first-child {
+    display: flex;
+    margin: .25rem .625rem 0;
+    color: var(--muted-foreground);
+  }
+  .rule-http-actions {
+    width: 2.5rem;
+    flex-direction: column;
+    align-items: center;
+  }
 }

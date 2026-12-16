@@ -532,22 +532,24 @@ export default DataTable
 export function GatewayDataTable<T>({
   rows,
   columns,
+  getRowId,
   embedded = false,
   emptyMessage = '暂无数据，请调整筛选或创建记录。',
 }: {
   rows: T[];
   columns: { label: React.ReactNode; render: (row: T) => React.ReactNode }[];
+  getRowId?: (row: T) => string;
   embedded?: boolean;
   emptyMessage?: string;
 }) {
   const definitions: ColumnDef<T>[] = columns.map((column, i) => ({
     id: String(i),
     header: () => column.label,
-    cell: ({ row }) => column.render(row.original),
   }));
   const table = useReactTable({
     data: rows,
     columns: definitions,
+    getRowId,
     getCoreRowModel: getCoreRowModel(),
   });
   return (
@@ -572,7 +574,8 @@ export function GatewayDataTable<T>({
             <TableRow key={row.id}>
               {row.getVisibleCells().map((cell) => (
                 <TableCell key={cell.id}>
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  {/* Render callbacks directly so inline column definitions don't remount editors. */}
+                  {columns[cell.column.getIndex()].render(row.original)}
                 </TableCell>
               ))}
             </TableRow>

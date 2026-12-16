@@ -84,11 +84,12 @@ function predicateLabel(predicate: JsonObject) {
 
 export function nodeSummary(config: NodeConfig): string {
   const { trigger, condition, transform, action } = config;
-  if (isObject(action) && action.type === 'HTTP_REQUEST') return [action.method, action.relativePath].filter(Boolean).join(' ');
+  if (isObject(action) && action.type === 'HTTP_REQUEST') return [action.method, action.url].filter(Boolean).join(' ');
   if (isObject(action) && action.sourceProductId != null) return '本次上报设备 → ' + action.identifier;
   if (isObject(action) && Array.isArray(action.targets)) return action.targets.join('、') + ' → ' + action.identifier;
   if (isObject(trigger) && Array.isArray(trigger.eventTypes)) return [...trigger.eventTypes, ...(Array.isArray(trigger.propertyNames) ? trigger.propertyNames : [])].join(' · ');
   if (isObject(condition)) {
+    if (condition.type === 'expression') return 'QLExpress · ' + String(condition.expression ?? '');
     if (condition.type === 'predicate') return predicateLabel(condition);
     if (condition.type === 'detection' && isObject(condition.assertion) && isObject(condition.assertion.predicate))
       return [predicateLabel(condition.assertion.predicate), condition.assertion.durationMs ? Number(condition.assertion.durationMs) / 1000 + ' 秒' : ''].filter(Boolean).join(' · ');
@@ -163,7 +164,7 @@ export function newConfig(kind: Exclude<EditorKind, 'TRIGGER'>, actionId: string
     kind: 'ACTION',
     action: {
       ...(kind === 'HTTP'
-        ? { type: 'HTTP_REQUEST', connectionId: '', method: 'POST', relativePath: '', body: {} }
+        ? { type: 'HTTP_REQUEST', url: '', method: 'POST', headers: {}, queryParams: {}, body: {} }
         : { type: 'DEVICE_COMMAND', targets: [], identifier: '', parameters: {} }),
       actionId,
       common: {

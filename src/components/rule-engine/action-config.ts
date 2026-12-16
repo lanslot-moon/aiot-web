@@ -1,10 +1,64 @@
-import type { Json } from '@/api/rule-engine/client';
+import type { Json, JsonObject } from '@/api/rule-engine/client';
 import { isObject } from './graph';
 
 export const httpMethods = { GET: 'GET', POST: 'POST', PUT: 'PUT', DELETE: 'DELETE' };
 
 function inRange(value: Json | undefined, min: number, max = Number.MAX_SAFE_INTEGER) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+const managedHeaders = new Set([
+  'host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'content-encoding',
+  'x-tenant-id', 'x-user-id', 'idempotency-key', 'traceparent', 'tracestate',
+]);
+const credentialHeaders = new Set(['authorization', 'proxy-authorization', 'cookie', 'x-api-key']);
+
+function validateMapping(mapping: Json | undefined, label: string) {
+  if (!isObject(mapping)) throw new Error(label + '须为对象。');
+  for (const [key, expression] of Object.entries(mapping)) {
+    if (!key.trim()) throw new Error(label + '名称不能为空。');
+    if (
+      isObject(expression) && expression.type === 'field' &&
+      (typeof expression.path !== 'string' || !expression.path.trim())
+    )
+      throw new Error('请为' + label + '「' + key + '」选择或填写来源字段。');
+  }
+  return mapping;
+}
+
+function validateHttp(action: JsonObject) {
+  const address = typeof action.url === 'string' ? action.url.split('#', 1)[0] : '';
+  if (
+    !/^https:\/\/[^/?#@]+(?:[/?]|$)/i.test(address) ||
+    /[\\\s]|%(?![0-9a-f]{2})/i.test(address) ||
+    !URL.canParse(address) || new URL(address).port === '0'
+  )
+    throw new Error('请填写不含登录信息的完整 HTTPS 地址，端口范围为 1–65535。');
+  if (typeof action.method !== 'string' || !Object.prototype.hasOwnProperty.call(httpMethods, action.method))
+    throw new Error('请选择请求方法。');
+  const body = validateMapping(action.body ?? {}, '请求体参数');
+  if (action.method === 'GET' && Object.keys(body).length)
+    throw new Error('GET 请求请使用查询参数，并清空请求体。');
+  const headers = validateMapping(action.headers ?? {}, '请求头');
+  const query = validateMapping(action.queryParams ?? {}, '查询参数');
+  const names = new Set<string>();
+  for (const key of Object.keys(headers)) {
+    const name = key.toLowerCase();
+    if (!/^[!#$%&'*+.^_\x60|~a-z0-9-]+$/i.test(key) || names.has(name))
+      throw new Error('请求头名称无效或重复「' + key + '」。');
+    names.add(name);
+    if (managedHeaders.has(name)) throw new Error('请求头「' + key + '」由平台管理。');
+    if (credentialHeaders.has(name)) throw new Error('不支持保存明文认证请求头「' + key + '」。');
+  }
+  for (const mapping of [headers, query]) {
+    for (const [key, expr] of Object.entries(mapping)) {
+      if (!isObject(expr) || expr.type !== 'constant') continue;
+      if (!isObject(expr.value) || !['string', 'number', 'boolean'].includes(typeof expr.value.value))
+        throw new Error('请求头和查询参数「' + key + '」仅支持文本、数值或布尔值。');
+      if (mapping === headers && /[^\t\x20-\x7e\x80-\xff]/.test(String(expr.value.value)))
+        throw new Error('请求头「' + key + '」含非法字符，请将该值放入查询参数或请求体。');
+    }
+  }
 }
 
 export function validateAction(action: Json | undefined) {
@@ -19,30 +73,10 @@ export function validateAction(action: Json | undefined) {
     if (action.sourceProductId != null) throw new Error('请将旧版动作转换为指定目标设备的命令。');
     if (typeof action.identifier !== 'string' || !action.identifier.trim())
       throw new Error('请填写物模型动作标识符。');
+    validateMapping(action.parameters, '输入参数');
   } else if (action.type === 'HTTP_REQUEST') {
-    if (typeof action.connectionId !== 'string' || !action.connectionId.trim())
-      throw new Error('请填写请求地址，并选择或添加对应的目标服务。');
-    if (!Object.prototype.hasOwnProperty.call(httpMethods, String(action.method)))
-      throw new Error('请选择请求方法。');
-    const path = action.relativePath;
-    if (
-      typeof path !== 'string' ||
-      !path.startsWith('/') ||
-      path.startsWith('//') ||
-      /[\\\s#]/.test(path)
-    )
-      throw new Error('请填写以单个 / 开头的请求路径，例如 /alarms。');
+    validateHttp(action);
   } else return;
-  const mapping = action.type === 'DEVICE_COMMAND' ? action.parameters : action.body;
-  if (!isObject(mapping)) throw new Error('请填写参数映射，无参数时使用空对象。');
-  for (const [key, expression] of Object.entries(mapping)) {
-    if (
-      isObject(expression) &&
-      expression.type === 'field' &&
-      (typeof expression.path !== 'string' || !expression.path.trim())
-    )
-      throw new Error('请为参数「' + key + '」选择或填写来源字段。');
-  }
   const common = action.common;
   if (
     !isObject(common) ||

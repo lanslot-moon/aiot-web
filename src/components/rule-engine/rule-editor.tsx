@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { addEdge, NodeToolbar, useEdgesState, useNodesState, type Connection } from '@xyflow/react';
 import { Link, useNavigate } from 'react-router';
 import useSWR from 'swr';
@@ -45,6 +45,49 @@ import { NodeDialog, SettingsDialog } from './edit-dialogs';
 import { RunPanel } from './run-panel';
 import { arrangeNodes, cardSize, columnGap, snap } from './layout';
 import { RuleStatus } from './rule-status';
+
+export function RuleViewer({ projectId, rule }: { projectId: string; rule: Rule }) {
+  const base = '/projects/' + encodeURIComponent(projectId) + '/rule-chains';
+  const [selected, setSelected] = useState<FlowNode>();
+  const nodes = useMemo(() => graphNodes(rule.definition), [rule.definition]);
+  const edges = useMemo(() => rule.definition.relations.map(graphEdge), [rule.definition]);
+  return (
+    <div className="grid min-w-0 gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <Link className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:underline" to={base}>
+            <ArrowLeft size={14} />规则链列表
+          </Link>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="break-all text-base font-medium">{rule.name}</h2>
+            <RuleStatus status={rule.status} />
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <Eye size={14} />只读 · 草稿修订 {rule.draftRevision}
+            </span>
+          </div>
+        </div>
+        <Button variant="outline" nativeButton={false} render={<Link to={base + '/' + encodeURIComponent(rule.ruleId)} />}>
+          <Pencil />编辑
+        </Button>
+      </div>
+      <section aria-label="只读画布" className="rule-surface min-w-0 overflow-hidden">
+        <div className="flex flex-wrap justify-between gap-2 border-b px-4 py-3 text-xs text-muted-foreground">
+          <span>{nodes.length} 节点 · {edges.length} 连线</span>
+          <span>拖动画布平移，点击节点查看配置</span>
+        </div>
+        <FlowCanvas nodes={nodes} edges={edges} onViewNode={setSelected} />
+      </section>
+      {selected && (
+        <NodeDialog
+          projectId={projectId}
+          node={selected}
+          outputFields={selected.data.config.kind === 'ACTION' ? upstreamOutputFields(rule.definition, selected.id) : []}
+          onClose={() => setSelected(undefined)}
+        />
+      )}
+    </div>
+  );
+}
 
 export function RuleEditor({
   projectId,

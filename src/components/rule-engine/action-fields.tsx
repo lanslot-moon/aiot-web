@@ -1,22 +1,33 @@
-import { useContext, useRef, type ReactNode } from 'react';
+import { useContext, useRef, useState, type ReactNode } from 'react';
+import { SlidersHorizontal } from 'lucide-react';
 import useSWR from 'swr';
 import { devicePath, deviceRequest, type DeviceDetail } from '@/api/device/client';
 import { request } from '@/api/iam/client';
 import type { ThingModelDefinition } from '@/types/apps/open-platform';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CommandSelect } from '@/components/device/command-select';
 import { ScopePicker } from './scope-picker';
 import type { JsonObject } from '@/api/rule-engine/client';
 import { httpMethods } from './action-config';
 import { isObject } from './graph';
 import { ReadOnlyForm } from './form-mode';
-import { HttpConnectionField } from './http-connection-field';
 import {
   Choice,
-  CommandPreview,
   FieldValue,
+  HttpMappingFields,
   MappingFields,
   TextField,
 } from './node-fields';
+
+const mappingLabels = {
+  parameters: '输入参数',
+  headers: '请求头',
+  queryParams: '查询参数',
+  body: '请求体参数',
+};
+
+const httpKeys = ['queryParams', 'headers', 'body'] as const;
+type ActionTab = keyof typeof mappingLabels | 'timing';
 
 export function ActionFields({
   projectId,
@@ -43,7 +54,62 @@ export function ActionFields({
   const http = type === 'HTTP_REQUEST';
   const common = action.common;
   const retry = isObject(common) ? common.retryPolicy : null;
-  const mapping = command ? action.parameters : action.body;
+  const [active, setActive] = useState<ActionTab>(command ? 'parameters' : 'queryParams');
+  const pendingError = useRef(false);
+  const sections: (keyof typeof mappingLabels)[] = command ? ['parameters'] : httpKeys.filter(key => key !== 'body' || action.method !== 'GET');
+  const timingFields = isObject(common) && isObject(retry) && (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {Object.entries({
+        timeoutMs: '超时（毫秒）',
+        delayMs: '延迟（毫秒）',
+        expiresAfterMs: '有效期（毫秒）',
+      }).map(([key, label]) => (
+        <TextField
+          key={key}
+          label={label}
+          numeric
+          min={key === 'delayMs' ? 0 : 1}
+          value={common[key]}
+          change={(value) => change({ ...action, common: { ...common, [key]: value } })}
+        />
+      ))}
+      {Object.entries({
+        maxAttempts: '最多尝试次数',
+        initialBackoffMs: '首次重试间隔（毫秒）',
+        maxBackoffMs: '最大重试间隔（毫秒）',
+      }).map(([key, label]) => (
+        <TextField
+          key={key}
+          label={label}
+          numeric
+          min={1}
+          value={retry[key]}
+          change={(value) =>
+            change({
+              ...action,
+              common: { ...common, retryPolicy: { ...retry, [key]: value } },
+            })
+          }
+        />
+      ))}
+    </div>
+  );
+
+  function revealInvalid(key: ActionTab, event: React.SyntheticEvent) {
+    // Reveal the first invalid field before the browser tries to focus it.
+    if (key === active && !pendingError.current) return;
+    event.preventDefault();
+    if (pendingError.current) return;
+    pendingError.current = true;
+    const field = event.target;
+    setActive(key);
+    requestAnimationFrame(() => {
+      pendingError.current = false;
+      if (field instanceof HTMLInputElement && field.isConnected && field.getClientRects().length)
+        field.reportValidity();
+    });
+  }
+
   return (
     <>
       <div className="rule-node-field">{nameField}</div>
@@ -71,18 +137,21 @@ export function ActionFields({
       )}
       {http && (
         <div className="rule-action-http-row">
-          <HttpConnectionField
-            projectId={projectId}
-            value={String(action.connectionId ?? '')}
-            path={String(action.relativePath ?? '')}
-            change={(connectionId, relativePath) => change({ ...action, connectionId, relativePath })}
+          <TextField
+            label="请求地址"
+            placeholder="https://api.example.com:8443/alarms"
+            value={action.url}
+            change={(url) => change({ ...action, url })}
           />
           <Choice
             label="请求方法"
             value={action.method}
             options={httpMethods}
             change={(method) => {
-              if (method === 'GET' && isObject(action.body)) previousBody.current = action.body;
+              if (method === 'GET') {
+                if (isObject(action.body)) previousBody.current = action.body;
+                if (active === 'body') setActive('queryParams');
+              }
               change({
                 ...action,
                 method,
@@ -97,62 +166,62 @@ export function ActionFields({
           />
         </div>
       )}
-      {(command || (http && action.method !== 'GET')) && (
-        <section className="grid gap-2 border-t pt-4">
-          <h4 className="text-sm font-medium">{command ? '输入参数' : '请求体参数'}</h4>
-          <MappingFields
-            command
-            outputFields={outputFields}
-            value={isObject(mapping) ? mapping : {}}
-            change={(value) => change({ ...action, [command ? 'parameters' : 'body']: value })}
-          />
-        </section>
+      {(command || http) && (
+        <Tabs className="min-w-0 flex-col gap-3" value={active}
+          onValueChange={value => setActive(value as ActionTab)}>
+          <TabsList variant="line" aria-label={command ? '动作参数' : '请求参数'} className="rule-action-tabs">
+            {sections.map(key => {
+              const mapping = action[key];
+              const count = isObject(mapping) ? Object.keys(mapping).length : 0;
+              return (
+                <TabsTrigger key={key} value={key}>
+                  {key === 'body' ? '请求体' : mappingLabels[key]}
+                  {http && count > 0 && (
+                    <span className="text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-400">
+                      ({count})
+                    </span>
+                  )}
+                </TabsTrigger>
+              );
+            })}
+            {timingFields && (
+              <TabsTrigger value="timing" className="rule-action-timing" aria-label="超时与重试" title="超时与重试">
+                <SlidersHorizontal aria-hidden="true" />
+                <span>超时与重试</span>
+              </TabsTrigger>
+            )}
+          </TabsList>
+          {sections.map(key => {
+            const mapping = action[key];
+            const props = {
+              parameterLabel: mappingLabels[key],
+              outputFields,
+              value: isObject(mapping) ? mapping : {},
+              change: (value: JsonObject) => change({ ...action, [key]: value }),
+            };
+            return (
+              <TabsContent key={key} value={key} keepMounted
+                className="min-w-0 max-h-[min(40dvh,22rem)] overflow-auto"
+                onInvalidCapture={event => revealInvalid(key, event)}>
+                {command || readOnly ? (
+                  <MappingFields command {...props} />
+                ) : (
+                  <HttpMappingFields {...props} headers={key === 'headers'} />
+                )}
+              </TabsContent>
+            );
+          })}
+          {timingFields && (
+            <TabsContent value="timing" keepMounted onInvalidCapture={event => revealInvalid('timing', event)}>
+              {timingFields}
+            </TabsContent>
+          )}
+        </Tabs>
       )}
       {command && !readOnly && action.sourceProductId != null && (
         <p className="text-xs text-muted-foreground">
           旧配置使用本次上报设备，填写目标设备 ID 后即可应用。
         </p>
-      )}
-      {command && <CommandPreview action={action} />}
-      {(command || http) && isObject(common) && isObject(retry) && (
-        <details className="rounded-lg border px-3 py-2 text-sm">
-          <summary className="cursor-pointer font-medium">超时与重试</summary>
-          <div className="rule-field-row mt-3">
-            {Object.entries({
-              timeoutMs: '超时（毫秒）',
-              delayMs: '延迟（毫秒）',
-              expiresAfterMs: '有效期（毫秒）',
-            }).map(([key, label]) => (
-              <TextField
-                key={key}
-                label={label}
-                numeric
-                min={key === 'delayMs' ? 0 : 1}
-                value={common[key]}
-                change={(value) => change({ ...action, common: { ...common, [key]: value } })}
-              />
-            ))}
-            {Object.entries({
-              maxAttempts: '最多尝试次数',
-              initialBackoffMs: '首次重试间隔（毫秒）',
-              maxBackoffMs: '最大重试间隔（毫秒）',
-            }).map(([key, label]) => (
-              <TextField
-                key={key}
-                label={label}
-                numeric
-                min={1}
-                value={retry[key]}
-                change={(value) =>
-                  change({
-                    ...action,
-                    common: { ...common, retryPolicy: { ...retry, [key]: value } },
-                  })
-                }
-              />
-            ))}
-          </div>
-        </details>
       )}
       {!command && !http && (
         <p className="text-sm text-muted-foreground">请切换到 JSON 查看此动作的配置。</p>

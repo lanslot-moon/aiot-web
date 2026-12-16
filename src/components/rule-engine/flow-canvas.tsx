@@ -119,31 +119,28 @@ function ArrangeButton({ onArrange, disabled }: { onArrange: () => void; disable
   );
 }
 
-interface Props {
+type Props = {
   nodes: FlowNode[];
   edges: FlowEdge[];
   capabilities?: Capabilities;
   trace?: Decision;
+} & ({ onViewNode: (node: FlowNode) => void } | {
   onNodesChange: OnNodesChange<FlowNode>;
   onEdgesChange: OnEdgesChange<FlowEdge>;
   onConnect: (connection: Connection) => void;
   children: ReactNode;
   onArrange: () => void;
   onDropNode: (kind: Exclude<EditorKind, 'TRIGGER'>, point: { x: number; y: number }) => void;
-}
+});
 
 export function FlowCanvas({
   nodes,
   edges,
   capabilities,
   trace,
-  onNodesChange,
-  onEdgesChange,
-  onConnect,
-  children,
-  onArrange,
-  onDropNode,
+  ...actions
 }: Props) {
+  const editor = 'onViewNode' in actions ? undefined : actions;
   const flow = useRef<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
   const entry = nodes.find((node) => node.data.config.kind === 'TRIGGER');
   // 手机上先让用户看清入口。缩放工具中的“显示全图”仍按整张图计算。
@@ -186,24 +183,24 @@ export function FlowCanvas({
             onInit={(instance) => {
               flow.current = instance;
             }}
-            onDragOver={(event) => {
+            onDragOver={editor && ((event) => {
               if (event.dataTransfer.types.includes('application/x-rule-node')) {
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'copy';
               }
-            }}
-            onDrop={(event) => {
+            })}
+            onDrop={editor && ((event) => {
               const kind = addableKinds.find((value) => value === event.dataTransfer.getData('application/x-rule-node'));
               if (!flow.current || !kind) return;
               event.preventDefault();
-              onDropNode(
+              editor.onDropNode(
                 kind,
                 flow.current.screenToFlowPosition(
                   { x: event.clientX, y: event.clientY },
                   { snapToGrid: true },
                 ),
               );
-            }}
+            })}
             nodes={visibleNodes}
             edges={visibleEdges}
             nodeTypes={nodeTypes}
@@ -212,9 +209,13 @@ export function FlowCanvas({
             connectionLineType={ConnectionLineType.SmoothStep}
             snapToGrid
             snapGrid={[gridSize, gridSize]}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
+            nodesDraggable={!!editor}
+            nodesConnectable={!!editor}
+            edgesReconnectable={!!editor}
+            onNodeClick={'onViewNode' in actions ? (_, node) => actions.onViewNode(node) : undefined}
+            onNodesChange={editor?.onNodesChange}
+            onEdgesChange={editor?.onEdgesChange}
+            onConnect={editor?.onConnect}
             nodeDragThreshold={4}
             nodeClickDistance={3}
             isValidConnection={(c) =>
@@ -227,14 +228,14 @@ export function FlowCanvas({
             minZoom={0.15}
             maxZoom={2}
             ariaLabelConfig={labels}
-            deleteKeyCode={['Delete', 'Backspace']}
+            deleteKeyCode={editor ? ['Delete', 'Backspace'] : null}
           >
             <Background gap={gridSize * 2} size={1} />
-            {children}
-            <ArrangeButton onArrange={onArrange} disabled={nodes.length < 2} />
+            {editor?.children}
+            {editor && <ArrangeButton onArrange={editor.onArrange} disabled={nodes.length < 2} />}
             <Controls
               position="top-right"
-              style={{ marginTop: 54 }}
+              style={editor ? { marginTop: 54 } : undefined}
               orientation="horizontal"
               fitViewOptions={fitOptions}
               showInteractive={false}
