@@ -18,8 +18,8 @@ import CreateVirtualDevice from '@/components/device/create-virtual';
 import { query, lifecycleLabels, nodeLabels, type DeviceSummary } from '@/api/device/client';
 
 const deviceSearchFields = [
-  { value: 'keyword', label: '设备名称前缀' },
   { value: 'deviceId', label: '设备 ID' },
+  { value: 'keyword', label: '设备名称前缀' },
   { value: 'productId', label: '产品 ID' },
   { value: 'hardwareUuid', label: '硬件标识' },
 ] as const;
@@ -29,12 +29,14 @@ function Workspace({ projectId }: { projectId: string }) {
   const section = params.get('section') === 'groups' ? 'groups' : 'devices';
   const deviceId = params.get('device');
   const groupId = params.get('group');
-  const searchBy = deviceSearchFields.find((field) => field.value === params.get('searchBy'))?.value
-    ?? 'keyword';
+  const searchField = deviceSearchFields.find((field) => field.value === params.get('searchBy'))
+    ?? deviceSearchFields[0];
+  const searchBy = searchField.value;
   const search = params.get('search') ?? '';
   const [draft, setDraft] = useState(search);
   const productScope = params.get('productScope') ?? '';
   const [draftProduct, setDraftProduct] = useState(productScope);
+  const needsProduct = searchBy === 'hardwareUuid' && !!draft.trim() && !draftProduct.trim();
   useEffect(() => { setDraft(search); }, [search]);
   useEffect(() => { setDraftProduct(productScope); }, [productScope]);
   const lifecycle = params.get('lifecycle') ?? '';
@@ -53,6 +55,7 @@ function Workspace({ projectId }: { projectId: string }) {
     <TabsContent value="devices"><div className="space-y-4">
       <form className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 xl:grid-cols-[7rem_7rem_7rem_minmax(0,1fr)]" aria-label="设备筛选" onSubmit={e => {
         e.preventDefault();
+        if (needsProduct) return;
         setParams(previous => {
           const next = new URLSearchParams(previous);
           const value = draft.trim();
@@ -72,7 +75,7 @@ function Workspace({ projectId }: { projectId: string }) {
           <DeviceSelect label="节点类型" value={nodeType} onChange={v => update('nodeType', v)} options={[{ value: '', label: '全部节点' }, ...Object.entries(nodeLabels).map(([value, label]) => ({ value, label }))]} />
         </div>
         <div className="col-span-2 min-w-0 space-y-1.5 sm:col-span-3 xl:col-span-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <div className="flex min-w-48 flex-1 sm:max-w-sm">
               <SearchFieldSelect
                 label="设备查询字段"
@@ -94,20 +97,28 @@ function Workspace({ projectId }: { projectId: string }) {
               <Input
                 className="flex-1 rounded-l-none! rounded-r-lg!"
                 aria-label="设备查询内容"
-                placeholder={searchBy === 'keyword' ? '输入设备名称前缀' : '输入完整标识'}
+                placeholder={searchBy === 'keyword' ? '输入设备名称前缀' : `输入完整${searchField.label}`}
                 value={draft}
                 maxLength={searchBy === 'deviceId' ? 64 : 128}
                 onChange={(event) => setDraft(event.target.value)}
               />
             </div>
-          <Button type="submit" variant="outline">查询</Button>
-          <Button type="button" variant="ghost" onClick={() => { setDraft(''); setDraftProduct(''); setParams(previous => { const next = new URLSearchParams(previous); ['search', 'searchBy', 'productScope', 'lifecycle', 'virtualDevice', 'nodeType'].forEach(key => next.delete(key)); return next; }); }}>重置</Button>
+            {searchBy === 'hardwareUuid' && (
+              <Input
+                className="w-full min-w-0 sm:max-w-xs sm:flex-[1_1_15rem]"
+                aria-label="所属产品 ID"
+                placeholder="输入所属产品的完整 ID"
+                maxLength={128}
+                value={draftProduct}
+                onChange={event => setDraftProduct(event.target.value)}
+              />
+            )}
+            <div className="flex h-9 items-center gap-2">
+              <Button type="submit" variant="outline" disabled={needsProduct}>查询</Button>
+              <Button type="button" variant="ghost" onClick={() => { setDraft(''); setDraftProduct(''); setParams(previous => { const next = new URLSearchParams(previous); ['search', 'searchBy', 'productScope', 'lifecycle', 'virtualDevice', 'nodeType'].forEach(key => next.delete(key)); return next; }); }}>重置</Button>
+            </div>
           </div>
         </div>
-        {searchBy === 'hardwareUuid' && <label className="col-span-2 sm:col-span-3 xl:col-span-4 flex max-w-lg min-w-0 flex-col gap-1.5">
-          <span className="text-sm font-medium">所属产品 ID</span>
-          <Input aria-label="硬件标识所属产品 ID" placeholder="输入所属产品的完整 ID" required value={draftProduct} maxLength={128} onChange={e => setDraftProduct(e.target.value)} />
-        </label>}
       </form>
       <CursorList<DeviceSummary> key={path} projectId={projectId} path={path} emptyTitle={search || lifecycle || virtual || nodeType ? '没有符合条件的设备' : '当前项目尚无设备'} emptyDescription={search || lifecycle || virtual || nodeType ? '调整筛选条件后重新查询。' : '实体设备完成预配登记后会出现在这里，也可以创建虚拟设备档案。'}>{items => <DataTable stickyActions rows={items} columns={[
         { label: '设备名称', render: d => <Button variant="link" className="h-auto! max-w-48 p-0! font-medium" onClick={() => openDevice(d.deviceId)}><span className="min-w-0 truncate py-1 underline-offset-4 group-hover/button:underline group-focus-visible/button:underline" title={d.deviceName}>{d.deviceName}</span></Button> },
