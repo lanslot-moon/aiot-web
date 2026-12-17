@@ -6,6 +6,7 @@ export interface CursorPage<T> { items: T[]; nextCursor: string | null; hasMore:
 export interface DeviceSummary {
   deviceId: string; projectId: string; productId: string; deviceName: string;
   lifecycle: Lifecycle; virtualDevice: boolean;
+  onlineStatus?: boolean | null;
   nodeType: 'DIRECT' | 'GATEWAY' | 'SUB_DEVICE';
   createTime: number; updateTime: number;
   activation: { method: string; activatedAt: number; observedAt: number } | null;
