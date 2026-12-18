@@ -126,7 +126,7 @@ function Workspace({ projectId }: { projectId: string }) {
         { label: '设备 ID', render: d => <div className="flex max-w-44 items-center gap-0.5"><code className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={d.deviceId}>{d.deviceId}</code><CopyIdButton value={d.deviceId} label="Device ID" /></div> },
         { label: '产品 ID', render: d => <Button variant="link" className="h-auto! max-w-40 p-0! font-mono text-xs text-muted-foreground" nativeButton={false} render={<Link to={'/projects/' + encodeURIComponent(projectId) + '/products/' + encodeURIComponent(d.productId)} />}><span className="min-w-0 truncate py-1 underline-offset-4 group-hover/button:underline group-focus-visible/button:underline" title={d.productId}>{d.productId}</span></Button> },
         { label: '管理状态', render: d => <LifecycleBadge value={d.lifecycle} /> },
-        { label: '在线状态', render: d => d.onlineStatus == null ? '-' : <ConnectivityBadge compact value={d.onlineStatus ? 'ONLINE' : 'OFFLINE'} /> },
+        { label: '在线状态', render: d => <ConnectivityBadge compact value={d.onlineStatus == null ? null : d.onlineStatus ? 'ONLINE' : 'OFFLINE'} /> },
         { label: '设备类型', render: d => d.virtualDevice ? '虚拟设备' : '实体设备' },
         { label: '节点类型', render: d => nodeLabels[d.nodeType] },
         { label: '激活时间', render: d => <span className="whitespace-nowrap text-xs text-muted-foreground">{d.activation ? formatDateTime(d.activation.activatedAt) : '尚无激活记录'}</span> },
